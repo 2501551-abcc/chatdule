@@ -7,6 +7,7 @@
   },
   "scripts": {
     "fake": "tsx tools/fake-line.ts",
+    "build:lambda": "node scripts/build-lambda.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
@@ -18,6 +19,7 @@
   "devDependencies": {
     "@eslint/js": "^9.39.5",
     "@types/node": "^22.20.7",
+    "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
     "prettier": "^3.10.2",
     "tsx": "^4.23.15",
@@ -26,6 +28,10 @@
     "vitest": "^3.2.7"
   },
   "dependencies": {
+    "@aws-sdk/client-dynamodb": "^3.1187.0",
+    "@aws-sdk/client-secrets-manager": "^3.1187.0",
+    "@aws-sdk/client-sqs": "^3.1187.0",
+    "@aws-sdk/lib-dynamodb": "^3.1187.0",
     "zod": "^3.25.76"
   }
 }

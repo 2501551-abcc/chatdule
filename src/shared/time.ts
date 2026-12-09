@@ -47,3 +47,8 @@ export function formatJp(date: string, time: string | null = null): string {
   const head = `${d.getUTCMonth() + 1}/${d.getUTCDate()}(${WEEKDAYS[d.getUTCDay()]})`;
   return time ? `${head} ${time}` : head;
 }
+
+/** 今の時刻（1970年からの秒）。DynamoDB の TTL（自動で消す時刻）に使う */
+export function nowEpochSeconds(now: Date = new Date()): number {
+  return Math.floor(now.getTime() / 1000);
+}
