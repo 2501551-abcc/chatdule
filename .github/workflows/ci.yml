@@ -1,0 +1,25 @@
+# PR を出すたびに自動でチェックする。どれか1つでも落ちたら main に入れられない。
+# AWS の鍵は使わないので、Learner Lab の制限を受けない。
+name: check
+on:
+  pull_request:
+  push:
+    branches: [main]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: 型チェック
+        run: npm run typecheck
+      - name: 書き方チェック（ESLint）
+        run: npm run lint
+      - name: 見た目のそろい方（Prettier）
+        run: npm run format:check
+      - name: テスト
+        run: npm test

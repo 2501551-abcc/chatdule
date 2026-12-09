@@ -1,0 +1,8 @@
+# ここに書いたフォルダを変える PR は、書かれた人の確認が必要になる（GitHub の main 保護で「Code Owners の確認を必須」をオンにする）
+# @Gaku1205 はリーダー（A）のユーザー名。ほかのメンバーのユーザー名が決まったら下のコメントを外して書き換える
+/src/shared/      @Gaku1205
+/AGENTS.md        @Gaku1205
+/.github/         @Gaku1205
+# /src/core/clash.ts     @担当Cのユーザー名
+# /src/core/messages.ts  @担当Eのユーザー名
+# /apps/liff/            @担当Dのユーザー名

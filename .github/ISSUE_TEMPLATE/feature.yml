@@ -1,0 +1,25 @@
+name: 作業（機能ID）
+description: WBS の作業や仕様書の機能を1つ作るとき
+title: "F-xx "
+body:
+  - type: input
+    id: fid
+    attributes:
+      label: 機能ID（仕様書）
+      placeholder: F-07
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: やること
+      placeholder: 仕様書のどこを作るか
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: 終わったと言える条件
+      placeholder: "例：終了と開始が同じならかぶらない、のテストが通る"
+    validations:
+      required: true

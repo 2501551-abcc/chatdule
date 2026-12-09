@@ -1,0 +1,42 @@
+[
+  {
+    "text": "土曜11時に天神ね",
+    "result": {
+      "intent": "planDecided",
+      "events": [
+        {
+          "title": "天神で遊ぶ",
+          "kind": "play",
+          "date": "2026-11-21",
+          "startTime": "11:00",
+          "endTime": null,
+          "endDate": null,
+          "vagueTime": null,
+          "place": "天神"
+        }
+      ]
+    }
+  },
+  {
+    "text": "来週空いてる時間は？",
+    "result": { "intent": "freeTimeQuestion", "events": [] }
+  },
+  {
+    "text": "土曜15時から博多でご飯",
+    "result": {
+      "intent": "planDecided",
+      "events": [
+        {
+          "title": "博多でご飯",
+          "kind": "play",
+          "date": "2026-11-21",
+          "startTime": "15:00",
+          "endTime": null,
+          "endDate": null,
+          "vagueTime": null,
+          "place": "博多"
+        }
+      ]
+    }
+  }
+]

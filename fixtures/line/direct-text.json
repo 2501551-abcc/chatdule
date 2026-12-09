@@ -1,0 +1,20 @@
+{
+  "destination": "Uxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+  "events": [
+    {
+      "type": "message",
+      "mode": "active",
+      "timestamp": 1795500000000,
+      "source": { "type": "user", "userId": "U-test-a" },
+      "webhookEventId": "01TESTEVENT0000000000000000",
+      "deliveryContext": { "isRedelivery": false },
+      "replyToken": "reply-token-test",
+      "message": {
+        "id": "468789577898262530",
+        "type": "text",
+        "quoteToken": "q-test",
+        "text": "土曜11時に天神ね"
+      }
+    }
+  ]
+}
