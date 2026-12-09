@@ -91,11 +91,13 @@ sam deploy --guided --template-file infra/template.yaml
 | 質問                                 | 答え                                                  |
 | ------------------------------------ | ----------------------------------------------------- |
 | Stack Name                           | `chatdule`                                            |
-| AWS Region                           | `ap-northeast-1`（東京）                              |
+| AWS Region                           | `ap-southeast-2`（シドニー）                          |
 | Parameter UseFakes                   | `false`（Lambda が動くかだけ試すときは `true`）       |
 | Confirm changes before deploy        | `y`                                                   |
 | Allow SAM CLI IAM role creation      | `y`（Lambda ごとの権限を作るため）                    |
 | Save arguments to configuration file | `y`（`samconfig.toml` に保存。GitHub には上がらない） |
+
+リージョンはシドニーにする。チームのアカウント（AWS の新しいプロジェクト型）はシドニーに決められていて、東京を使うには「アドバンスト機能」を有効にする必要があるため。
 
 2回目からは次だけでよい。
 
