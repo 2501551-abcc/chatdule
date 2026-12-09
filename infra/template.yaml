@@ -33,6 +33,7 @@ Resources:
   Secrets:
     Type: AWS::SecretsManager::Secret
     Properties:
+      Name: !Sub ${AWS::StackName}/secrets
       Description: Chatdule の秘密情報（LINE・Claude API）
       SecretString: '{"LINE_CHANNEL_SECRET":"","LINE_CHANNEL_ACCESS_TOKEN":"","ANTHROPIC_API_KEY":""}'
 
@@ -147,7 +148,7 @@ Outputs:
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/webhook
   SecretName:
     Description: 秘密情報を入れる Secrets Manager の名前
-    Value: !Ref Secrets
+    Value: !Sub ${AWS::StackName}/secrets
   DeadLetterQueueUrl:
     Description: 処理に3回失敗したイベントが入る列
     Value: !Ref DeadLetterQueue
