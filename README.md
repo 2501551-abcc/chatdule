@@ -44,7 +44,7 @@ ChatGPT などのサイトを使うときは `docs/AI_PROMPT.md` の文を最初
 - `fixtures/line/` … LINE から届くデータの見本
 - `src/adapters/fake-ai.ts`・`memory.ts` … AI と DB の代わり
 
-本物を使うのは本番（Learner Lab）だけ。手順は `docs/DEPLOY.md`。
+本物を使うのは本番（チームの AWS アカウント）だけ。手順は `docs/DEPLOY.md`。
 
 ## 秘密情報
 

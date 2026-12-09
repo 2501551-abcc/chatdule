@@ -1,5 +1,5 @@
 # PR を出すたびに自動でチェックする。どれか1つでも落ちたら main に入れられない。
-# AWS の鍵は使わないので、Learner Lab の制限を受けない。
+# AWS の鍵は使わない（AWS には何も作らない）。
 name: check
 on:
   pull_request:

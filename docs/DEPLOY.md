@@ -1,8 +1,6 @@
-# デプロイの手順（Lab の持ち主 A が実行する）
+# デプロイの手順（担当A が実行する）
 
-本番は AWS Academy Learner Lab で動かす（仕様書 5-2）。Lab はチームで共有できず、ログイン情報を人に渡すことも禁止されているので、デプロイは Lab の持ち主（A）だけが行う。ほかのメンバーは PR を出し、main に入ったものを A がデプロイする。
-
-AWS の構成は `infra/template.yaml` に書いてある。コンソールで1つずつ作らずに、このファイルからまとめて作る（AWS SAM を使う）。
+本番はチームの AWS アカウントで動かす。AWS の構成は `infra/template.yaml` に書いてあり、コンソールで1つずつ作らずに、このファイルからまとめて作る（AWS SAM を使う）。ほかのメンバーは PR を出し、main に入ったものを A がデプロイする。
 
 ## 作られるもの
 
@@ -18,7 +16,7 @@ AWS の構成は `infra/template.yaml` に書いてある。コンソールで1�
 | `DedupeTable`       | DynamoDB        | 受け取った Webhook の ID（2回処理しないため。1日で消える） |
 | `Secrets`           | Secrets Manager | LINE のトークン・Claude API のキー                         |
 
-Lambda の権限は、Lab に最初からある `LabRole` を使う（Lab では役割を作れない）。
+Lambda の権限（IAM ロール）は SAM が関数ごとに作る。それぞれ使う表・列・秘密情報だけにさわれる。
 
 ## 最初の1回だけ：道具を入れる
 
@@ -38,18 +36,25 @@ aws --version
 sam --version
 ```
 
-## 毎回：Lab の鍵をパソコンに入れる
+## 最初の1回だけ：使いすぎを防ぐ
 
-Lab の鍵はセッション（約4時間）ごとに変わる。デプロイのたびに入れ直す。
+AWS の費用はアカウントの持ち主に請求される。デプロイの前に、AWS コンソールの **Billing and Cost Management** → **Budgets** で予算（例：月 5 ドル）を作り、超えそうになったらメールが届くようにしておく。
 
-1. Learner Lab の画面で **Start Lab** を押し、左上の丸が緑になるまで待つ
-2. **AWS Details** → **AWS CLI** の **Show** を押す
-3. 表示された `[default]` から始まる3行を、パソコンの `~/.aws/credentials` に上書きで貼る（このファイルは GitHub に上げない・人に見せない）
-4. 確かめる（`LabRole` や `voclabs` が出ればよい）
+Lambda・API Gateway・SQS・DynamoDB はどれも使った分だけの料金で、チーム内で試すくらいなら無料枠に収まる見込み。Secrets Manager だけは置いておくだけで月 0.4 ドルほどかかる。
+
+## 毎回：AWS にログインする
+
+```bash
+aws login
+```
+
+ブラウザが開くので、ログインする。確かめる（アカウント番号が出ればよい）。
 
 ```bash
 aws sts get-caller-identity
 ```
+
+鍵（アクセスキー）はパソコンの外に出さない。GitHub・チャット・AI のツールに貼らないこと。
 
 ## デプロイする
 
@@ -86,10 +91,10 @@ sam deploy --guided --template-file infra/template.yaml
 | 質問                                 | 答え                                                  |
 | ------------------------------------ | ----------------------------------------------------- |
 | Stack Name                           | `chatdule`                                            |
-| AWS Region                           | `us-east-1`                                           |
+| AWS Region                           | `ap-northeast-1`（東京）                              |
 | Parameter UseFakes                   | `false`（Lambda が動くかだけ試すときは `true`）       |
 | Confirm changes before deploy        | `y`                                                   |
-| Allow SAM CLI IAM role creation      | `n`（LabRole を使うので作らない）                     |
+| Allow SAM CLI IAM role creation      | `y`（Lambda ごとの権限を作るため）                    |
 | Save arguments to configuration file | `y`（`samconfig.toml` に保存。GitHub には上がらない） |
 
 2回目からは次だけでよい。
@@ -129,21 +134,19 @@ sam deploy --template-file infra/template.yaml
 4. **Webhookの再送** をオンにする（受付で失敗したときに LINE が送り直してくれる。同じイベントは `DedupeTable` で1回だけ処理する）
 5. LINE Official Account Manager の **応答設定** で、「応答メッセージ」をオフにする（Bot の返事と二重にならないように）
 
-## 動いているか確かめる（WBS No.6）
+## 動いているか確かめる
 
 1. Bot と1対1のトークで「土曜11時に天神」と送り、「合ってる？」が返ってくるか確かめる
 2. 返ってこないときは、CloudWatch → **ロググループ** → `/aws/lambda/chatdule-ReceiverFunction-…`、`/aws/lambda/chatdule-ProcessorFunction-…` を見る
-3. **End Lab** を押してセッションを終わらせ、しばらくしてからもう一度送る。返事が来れば、Lab のセッションが切れても動き続けることが確かめられた
 
 ## 困ったとき
 
-| こと                                  | 見るところ・やること                                                                                                           |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `検証` で失敗する                     | Receiver のログ。`LINE_CHANNEL_SECRET がありません` や `Secrets Manager の値が足りません` なら、上の「秘密情報を入れる」をやる |
-| 返事が来ない                          | Processor のログ。3回失敗したイベントは `DeadLetterQueue` に入る（SQS のコンソールで中身を見られる）                           |
-| `sam deploy` で権限のエラー           | Lab の鍵が古い。「Lab の鍵をパソコンに入れる」をやり直す                                                                       |
-| Lab で Secrets Manager が使えなかった | 仕様書 5-2 のとおりパラメータストアに切り替える。`src/adapters/secrets.ts` を直すので、担当A に相談する                        |
-| 全部消したい                          | `sam delete --stack-name chatdule`。予定の表（`EventsTable`）は消えずに残る（うっかり消さないため）                            |
+| こと                        | 見るところ・やること                                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `検証` で失敗する           | Receiver のログ。`LINE_CHANNEL_SECRET がありません` や `Secrets Manager の値が足りません` なら、上の「秘密情報を入れる」をやる |
+| 返事が来ない                | Processor のログ。3回失敗したイベントは `DeadLetterQueue` に入る（SQS のコンソールで中身を見られる）                           |
+| `sam deploy` で権限のエラー | ログインが切れている。`aws login` をやり直す                                                                                   |
+| 全部消したい                | `sam delete --stack-name chatdule`。予定の表（`EventsTable`）は消えずに残る（うっかり消さないため）                            |
 
 ## ログに出さないもの（仕様書 6章）
 

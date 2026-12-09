@@ -1,8 +1,8 @@
-# AWS の構成（仕様書 5-2）。AWS Academy Learner Lab で動かす前提。担当A
+# AWS の構成（仕様書 5-2）。チームの AWS アカウントで動かす。担当A
 # デプロイの手順は docs/DEPLOY.md を見る。
 #
-# Learner Lab の決まり：
-# - 役割（IAM ロール）は作れないので、すべての Lambda で最初からある LabRole を使う
+# 決まり：
+# - Lambda の権限は、関数ごとに必要なものだけを Policies に書く（SAM が役割を作る）
 # - サーバーを常に動かすサービスは使わない（Lambda・API Gateway・SQS・DynamoDB はどれも使った分だけ）
 #
 # まだここにないもの（作る担当が決まったら足す）：
@@ -41,7 +41,10 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: ../dist/receiver
-      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+      Policies:
+        - SQSSendMessagePolicy: { QueueName: !GetAtt EventQueue.QueueName }
+        - DynamoDBWritePolicy: { TableName: !Ref DedupeTable }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref Secrets }
       MemorySize: 256
       Timeout: 10
       Environment:
@@ -61,7 +64,10 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       CodeUri: ../dist/processor
-      Role: !Sub arn:aws:iam::${AWS::AccountId}:role/LabRole
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref EventsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref PendingTable }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref Secrets }
       MemorySize: 512
       Timeout: 60
       Environment:
