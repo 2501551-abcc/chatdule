@@ -123,6 +123,7 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
   if (speakerId && !group.userIds.includes(speakerId)) {
     group = { ...group, userIds: [...group.userIds, speakerId] };
     await deps.users.saveGroup(group);
+    await deps.users.addUserGroup(speakerId, group.groupId);
   }
 
   // ① 交代の依頼の後の5件：引き受ける言葉（AI には渡さない）

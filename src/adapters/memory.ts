@@ -27,6 +27,7 @@ export function createMemoryUserStore(): UserStore {
   const users = new Map<string, BotUser>();
   const workplaces = new Map<string, Workplace>();
   const groups = new Map<string, GroupInfo>();
+  const userGroups = new Set<string>();
   return {
     async getUser(userId) {
       return users.get(userId) ?? null;
@@ -45,6 +46,12 @@ export function createMemoryUserStore(): UserStore {
     },
     async removeWorkplace(userId, workplaceId) {
       workplaces.delete(`${userId}#${workplaceId}`);
+    },
+    async addUserGroup(userId, groupId) {
+      userGroups.add(`${userId}#${groupId}`);
+    },
+    async listUserGroups(userId) {
+      return [...userGroups].filter((k) => k.startsWith(`${userId}#`)).map((k) => k.slice(userId.length + 1));
     },
     async getGroup(groupId) {
       return groups.get(groupId) ?? null;

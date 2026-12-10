@@ -1,10 +1,10 @@
 // Lambda に上げる形にまとめる（esbuild で関数ごとに1ファイルにする）。
-// 出来上がり：dist/receiver/index.mjs、dist/processor/index.mjs
+// 出来上がり：dist/{receiver,processor,calendar,api}/index.mjs（api には LIFF の画面 index.html も入れる）
 // AWS SDK は Lambda（Node.js 22）に最初から入っているので、まとめに含めない。
 import { build } from "esbuild";
-import { rm } from "node:fs/promises";
+import { copyFile, rm } from "node:fs/promises";
 
-const FUNCTIONS = ["receiver", "processor"];
+const FUNCTIONS = ["receiver", "processor", "calendar", "api"];
 
 await rm("dist", { recursive: true, force: true });
 for (const name of FUNCTIONS) {
@@ -21,3 +21,4 @@ for (const name of FUNCTIONS) {
     logLevel: "info",
   });
 }
+await copyFile("apps/liff/index.html", "dist/api/index.html");

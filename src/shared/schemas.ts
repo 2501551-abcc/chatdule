@@ -202,6 +202,25 @@ export const pendingAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("showDrafts"), drafts: z.array(z.string()) }),
 ]);
 
+/** LIFF の画面から送られる予定（追加・修正。F-15・UC-09） */
+export const eventInput = z.object({
+  title: z.string().trim().min(1).max(100),
+  kind: eventKind,
+  date: dateString,
+  startTime: timeString.nullable(),
+  endTime: timeString.nullable(),
+  endDate: dateString.nullable(),
+  place: z.string().trim().max(100).nullable(),
+});
+
+/** LIFF の画面から送られるバイト先の設定（F-01） */
+export const workplaceInput = z.object({
+  workplaceId: z.string().min(1).nullable(),
+  name: z.string().trim().min(1).max(50),
+  nameOnShiftTable: z.string().trim().min(1).max(50),
+  groupId: z.string().min(1).nullable(),
+});
+
 /** 確認待ちの記録。ボタンを押せるのは userId の人だけ */
 export const pendingRecord = z.object({ userId: z.string(), action: pendingAction });
 
@@ -250,6 +269,8 @@ export type AiAdjustment = z.infer<typeof aiAdjustment>;
 export type GroupInfo = z.infer<typeof groupInfo>;
 export type PendingAction = z.infer<typeof pendingAction>;
 export type PendingRecord = z.infer<typeof pendingRecord>;
+export type EventInput = z.infer<typeof eventInput>;
+export type WorkplaceInput = z.infer<typeof workplaceInput>;
 export type MessageLog = z.infer<typeof messageLog>;
 export type SwapWatch = z.infer<typeof swapWatch>;
 export type SwapForwardWait = z.infer<typeof swapForwardWait>;

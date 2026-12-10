@@ -52,6 +52,9 @@ export interface UserStore {
   listWorkplaces(userId: string): Promise<Workplace[]>;
   saveWorkplace(workplace: Workplace): Promise<void>;
   removeWorkplace(userId: string, workplaceId: string): Promise<void>;
+  /** 利用者を見かけたグループ（初期設定でバイト先のグループを選ぶため） */
+  addUserGroup(userId: string, groupId: string): Promise<void>;
+  listUserGroups(userId: string): Promise<string[]>;
   getGroup(groupId: string): Promise<GroupInfo | null>;
   saveGroup(group: GroupInfo): Promise<void>;
 }

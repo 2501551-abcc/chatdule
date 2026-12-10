@@ -20,6 +20,10 @@ function setup(users: BotUser[], events: ScheduleEvent[]): CalendarDeps {
     },
     async saveWorkplace() {},
     async removeWorkplace() {},
+    async addUserGroup() {},
+    async listUserGroups() {
+      return [];
+    },
     async getGroup() {
       return null;
     },

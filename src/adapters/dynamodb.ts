@@ -58,6 +58,7 @@ export function createDynamoEventStore(db: DocClient, tableName: string): EventS
  * - 利用者      pk=user#{userId}   sk=profile
  * - バイト先    pk=user#{userId}   sk=wp#{workplaceId}
  * - 購読URL     pk=cal#{token}     sk=user（userId だけ）
+ * - 見かけたグループ pk=user#{userId} sk=grp#{groupId}
  * - グループ    pk=group#{groupId} sk=info
  * - 一時的な値  pk=temp#{key}      sk=-（expiresAt を過ぎたら DynamoDB が自動で消す）
  */
@@ -100,6 +101,19 @@ export function createDynamoUserStore(db: DocClient, tableName: string): UserSto
       await db.send(
         new DeleteCommand({ TableName: tableName, Key: { pk: `user#${userId}`, sk: `wp#${workplaceId}` } }),
       );
+    },
+    async addUserGroup(userId, groupId) {
+      await put({ pk: `user#${userId}`, sk: `grp#${groupId}`, groupId });
+    },
+    async listUserGroups(userId) {
+      const res = await db.send(
+        new QueryCommand({
+          TableName: tableName,
+          KeyConditionExpression: "pk = :p AND begins_with(sk, :s)",
+          ExpressionAttributeValues: { ":p": `user#${userId}`, ":s": "grp#" },
+        }),
+      );
+      return (res.Items ?? []).flatMap((item) => (typeof item.groupId === "string" ? [item.groupId] : []));
     },
     async getGroup(groupId) {
       const item = await getItem(`group#${groupId}`, "info");
