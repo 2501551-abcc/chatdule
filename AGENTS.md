@@ -45,6 +45,8 @@ src/
 apps/liff/    LIFF の画面（Next.js）
 fixtures/     見本のデータ（LINE から届く形、AI の返事）
 tools/        手元で試すための道具（npm run fake）
+infra/        AWS の構成（template.yaml）。AWS にデプロイするときに使う
+scripts/      Lambda に上げる形にまとめる道具（npm run build:lambda）
 ```
 
 core から adapters を読み込むと ESLint で止まる（テストは除く）。

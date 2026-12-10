@@ -89,6 +89,36 @@ export const aiShiftTableResult = z.object({
   shifts: z.array(z.object({ date: dateString, startTime: timeString, endTime: timeString })),
 });
 
+/**
+ * LINE から届く Webhook の本文（受付 Lambda で使う分だけ検査する）。
+ * 1つ1つのイベントの中身は ② 処理 Lambda で扱うので、ここでは webhookEventId だけ確かめて残りはそのまま通す。
+ */
+export const lineWebhookBody = z.object({
+  destination: z.string().optional(),
+  events: z.array(z.object({ webhookEventId: z.string().min(1) }).passthrough()),
+});
+
+/**
+ * LINE のイベント1つ（② 処理 Lambda で使う分だけ検査する）。知らない項目はそのまま通す。
+ * グループの発言・画像・送信取消などを扱うときは、ここに項目を足す（担当B と相談）。
+ */
+export const lineEvent = z
+  .object({
+    type: z.string(),
+    webhookEventId: z.string().optional(),
+    replyToken: z.string().optional(),
+    source: z
+      .object({
+        type: z.enum(["user", "group", "room"]),
+        userId: z.string().optional(),
+        groupId: z.string().optional(),
+      })
+      .passthrough(),
+    message: z.object({ type: z.string(), text: z.string().optional() }).passthrough().optional(),
+    postback: z.object({ data: z.string() }).passthrough().optional(),
+  })
+  .passthrough();
+
 export type EventKind = z.infer<typeof eventKind>;
 export type EventStatus = z.infer<typeof eventStatus>;
 export type ScheduleEvent = z.infer<typeof scheduleEvent>;
@@ -96,3 +126,5 @@ export type BotUser = z.infer<typeof botUser>;
 export type Workplace = z.infer<typeof workplace>;
 export type AiReadResult = z.infer<typeof aiReadResult>;
 export type AiShiftTableResult = z.infer<typeof aiShiftTableResult>;
+export type LineWebhookBody = z.infer<typeof lineWebhookBody>;
+export type LineEvent = z.infer<typeof lineEvent>;

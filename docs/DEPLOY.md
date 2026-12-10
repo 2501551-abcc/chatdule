@@ -1,12 +1,155 @@
-# デプロイの手順（担当E が作る・Lab の持ち主 A が実行する）
+# デプロイの手順（担当A が実行する）
 
-本番は AWS Academy Learner Lab で動かす。Lab はチームで共有できないので、デプロイは Lab の持ち主（A）だけが行う。
+本番はチームの AWS アカウントで動かす。AWS の構成は `infra/template.yaml` に書いてあり、コンソールで1つずつ作らずに、このファイルからまとめて作る（AWS SAM を使う）。ほかのメンバーは PR を出し、main に入ったものを A がデプロイする。
 
-TODO（担当E）:
+## 作られるもの
 
-1. Lambda に上げる形にまとめる方法（esbuild で1ファイルにする）
-2. Lab の AWS コンソールでの手順（Lambda・API Gateway・SQS・DynamoDB）
-3. Lambda の権限は `LabRole` を選ぶ
-4. 環境変数（または Secrets Manager / パラメータストア）に `LINE_CHANNEL_SECRET`・`LINE_CHANNEL_ACCESS_TOKEN`・`ANTHROPIC_API_KEY` を入れ、`USE_FAKES=false` にする
-5. LINE Developers の Webhook URL に API Gateway の URL を入れる
-6. Lab のセッションが切れたあとも返事が来るか確かめる
+| 名前                | 種類            | 役割                                                       |
+| ------------------- | --------------- | ---------------------------------------------------------- |
+| `ReceiverFunction`  | Lambda          | ① 受付。署名を確かめて SQS に入れ、すぐ 200 を返す         |
+| `ProcessorFunction` | Lambda          | ② 処理。SQS から取り出して読み取り・判定・返信をする       |
+| `HttpApi`           | API Gateway     | LINE の Webhook の入口（`POST /webhook`）                  |
+| `EventQueue`        | SQS             | 処理待ちの列                                               |
+| `DeadLetterQueue`   | SQS             | 3回失敗したイベントの置き場所（原因を調べる用）            |
+| `EventsTable`       | DynamoDB        | 予定（確定・仮・シフト）                                   |
+| `PendingTable`      | DynamoDB        | 確認待ちの予定（［はい］を待つ間。1日で自動で消える）      |
+| `DedupeTable`       | DynamoDB        | 受け取った Webhook の ID（2回処理しないため。1日で消える） |
+| `Secrets`           | Secrets Manager | LINE のトークン・Claude API のキー                         |
+
+Lambda の権限（IAM ロール）は SAM が関数ごとに作る。それぞれ使う表・列・秘密情報だけにさわれる。
+
+## 最初の1回だけ：道具を入れる
+
+A のパソコンに次を入れる。
+
+- Node.js 22（`.nvmrc` のとおり）
+- AWS CLI v2
+- AWS SAM CLI
+
+入ったか確かめる。
+
+```bash
+aws --version
+```
+
+```bash
+sam --version
+```
+
+## 最初の1回だけ：使いすぎを防ぐ
+
+AWS の費用はアカウントの持ち主に請求される。デプロイの前に、AWS コンソールの **Billing and Cost Management** → **Budgets** で予算（例：月 5 ドル）を作り、超えそうになったらメールが届くようにしておく。
+
+Lambda・API Gateway・SQS・DynamoDB はどれも使った分だけの料金で、チーム内で試すくらいなら無料枠に収まる見込み。Secrets Manager だけは置いておくだけで月 0.4 ドルほどかかる。
+
+## 毎回：AWS にログインする
+
+```bash
+aws login
+```
+
+ブラウザが開くので、ログインする。確かめる（アカウント番号が出ればよい）。
+
+```bash
+aws sts get-caller-identity
+```
+
+鍵（アクセスキー）はパソコンの外に出さない。GitHub・チャット・AI のツールに貼らないこと。
+
+## デプロイする
+
+1. main の最新を取ってきて、チェックが通ることを確かめる
+
+```bash
+git switch main
+```
+
+```bash
+git pull
+```
+
+```bash
+npm ci
+```
+
+```bash
+npm run check
+```
+
+2. Lambda に上げる形にまとめる（`dist/` にできる）
+
+```bash
+npm run build:lambda
+```
+
+3. AWS に上げる。最初の1回は `--guided` を付けて、質問に次のように答える
+
+```bash
+sam deploy --guided --template-file infra/template.yaml
+```
+
+| 質問                                 | 答え                                                  |
+| ------------------------------------ | ----------------------------------------------------- |
+| Stack Name                           | `chatdule`                                            |
+| AWS Region                           | `ap-southeast-2`（シドニー）                          |
+| Parameter UseFakes                   | `false`（Lambda が動くかだけ試すときは `true`）       |
+| Confirm changes before deploy        | `y`                                                   |
+| Allow SAM CLI IAM role creation      | `y`（Lambda ごとの権限を作るため）                    |
+| Save arguments to configuration file | `y`（`samconfig.toml` に保存。GitHub には上がらない） |
+
+リージョンはシドニーにする。チームのアカウント（AWS の新しいプロジェクト型）はシドニーに決められていて、東京を使うには「アドバンスト機能」を有効にする必要があるため。
+
+2回目からは次だけでよい。
+
+```bash
+npm run build:lambda
+```
+
+```bash
+sam deploy --template-file infra/template.yaml
+```
+
+4. 最後に出る **Outputs** の `WebhookUrl` と `SecretName` を控える
+
+## 最初の1回だけ：秘密情報を入れる
+
+コードや GitHub には書かない。AWS のコンソールで直接入れる。
+
+1. AWS コンソール → **Secrets Manager** → `SecretName` の名前のシークレットを開く
+2. **Retrieve secret value** → **Edit** → **Plaintext** で次の形にして、値を入れて保存する
+
+```json
+{
+  "LINE_CHANNEL_SECRET": "LINE Developers の チャネルシークレット",
+  "LINE_CHANNEL_ACCESS_TOKEN": "LINE Developers の チャネルアクセストークン（長期）",
+  "ANTHROPIC_API_KEY": "Claude Console の API キー"
+}
+```
+
+値を変えたあと、動いている Lambda は古い値を覚えていることがある。すぐに反映したいときは、もう一度 `sam deploy` するか、Lambda のコンソールで環境変数を保存し直す（Lambda が作り直される）。
+
+## 最初の1回だけ：LINE とつなぐ
+
+1. LINE Developers → Messaging API のチャネル → **Messaging API設定**
+2. **Webhook URL** に `WebhookUrl` を入れて **検証** を押す（「成功」と出ればよい）
+3. **Webhookの利用** をオンにする
+4. **Webhookの再送** をオンにする（受付で失敗したときに LINE が送り直してくれる。同じイベントは `DedupeTable` で1回だけ処理する）
+5. LINE Official Account Manager の **応答設定** で、「応答メッセージ」をオフにする（Bot の返事と二重にならないように）
+
+## 動いているか確かめる
+
+1. Bot と1対1のトークで「土曜11時に天神」と送り、「合ってる？」が返ってくるか確かめる
+2. 返ってこないときは、CloudWatch → **ロググループ** → `/aws/lambda/chatdule-ReceiverFunction-…`、`/aws/lambda/chatdule-ProcessorFunction-…` を見る
+
+## 困ったとき
+
+| こと                        | 見るところ・やること                                                                                                           |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `検証` で失敗する           | Receiver のログ。`LINE_CHANNEL_SECRET がありません` や `Secrets Manager の値が足りません` なら、上の「秘密情報を入れる」をやる |
+| 返事が来ない                | Processor のログ。3回失敗したイベントは `DeadLetterQueue` に入る（SQS のコンソールで中身を見られる）                           |
+| `sam deploy` で権限のエラー | ログインが切れている。`aws login` をやり直す                                                                                   |
+| 全部消したい                | `sam delete --stack-name chatdule`。予定の表（`EventsTable`）は消えずに残る（うっかり消さないため）                            |
+
+## ログに出さないもの（仕様書 6章）
+
+発言の本文・画像の内容・トークンはログに出さない。`console.log` で LINE のイベントをそのまま出さないこと。

@@ -1,0 +1,154 @@
+# AWS の構成（仕様書 5-2）。チームの AWS アカウントで動かす。担当A
+# デプロイの手順は docs/DEPLOY.md を見る。
+#
+# 決まり：
+# - Lambda の権限は、関数ごとに必要なものだけを Policies に書く（SAM が役割を作る）
+# - サーバーを常に動かすサービスは使わない（Lambda・API Gateway・SQS・DynamoDB はどれも使った分だけ）
+#
+# まだここにないもの（作る担当が決まったら足す）：
+# - ③ カレンダー用 Lambda（F-10）、④ 画面用 Lambda（LIFF）、LIFF の画面の配信（CloudFront＋S3）
+# - 利用者・バイト先・グループの表（DB設計で決める）
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: Chatdule LINE予定かぶり防止bot
+
+Parameters:
+  UseFakes:
+    Type: String
+    Default: "false"
+    AllowedValues: ["true", "false"]
+    Description: true にすると AI・LINE・DB を見本で動かす（Lambda が動くかだけ試すとき）
+
+Globals:
+  Function:
+    Runtime: nodejs22.x
+    Handler: index.handler
+    Environment:
+      Variables:
+        SECRET_ID: !Ref Secrets
+        NODE_OPTIONS: --enable-source-maps
+
+Resources:
+  # LINE のトークン・Claude API のキー。値はデプロイのあとにコンソールで入れる（コードや GitHub に書かない）
+  Secrets:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub ${AWS::StackName}/secrets
+      Description: Chatdule の秘密情報（LINE・Claude API）
+      SecretString: '{"LINE_CHANNEL_SECRET":"","LINE_CHANNEL_ACCESS_TOKEN":"","ANTHROPIC_API_KEY":""}'
+
+  # ① 受付：LINE の Webhook を受けて、署名を確かめ、SQS に入れてすぐ返す
+  ReceiverFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../dist/receiver
+      Policies:
+        - SQSSendMessagePolicy: { QueueName: !GetAtt EventQueue.QueueName }
+        - DynamoDBWritePolicy: { TableName: !Ref DedupeTable }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref Secrets }
+      MemorySize: 256
+      Timeout: 10
+      Environment:
+        Variables:
+          QUEUE_URL: !Ref EventQueue
+          DEDUPE_TABLE: !Ref DedupeTable
+      Events:
+        Webhook:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /webhook
+            Method: POST
+
+  # ② 処理：SQS から取り出して、ふるい落とし・AI の読み取り・かぶり判定・返信を行う
+  ProcessorFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../dist/processor
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref EventsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref PendingTable }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref Secrets }
+      MemorySize: 512
+      Timeout: 60
+      Environment:
+        Variables:
+          USE_FAKES: !Ref UseFakes
+          EVENTS_TABLE: !Ref EventsTable
+          PENDING_TABLE: !Ref PendingTable
+      Events:
+        Queue:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt EventQueue.Arn
+            BatchSize: 5
+            FunctionResponseTypes: [ReportBatchItemFailures]
+
+  HttpApi:
+    Type: AWS::Serverless::HttpApi
+
+  # 処理待ちの列。見えない時間は ② の Timeout の6倍（AWS の推奨）
+  EventQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 360
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
+        maxReceiveCount: 3
+
+  # 3回失敗したイベントの置き場所（原因を調べるため。14日で消える）
+  DeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+
+  # 予定（確定・仮・シフト）。キーは eventId。利用者ごとに引く索引 byUser
+  EventsTable:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: eventId, AttributeType: S }
+        - { AttributeName: userId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: eventId, KeyType: HASH }
+      GlobalSecondaryIndexes:
+        - IndexName: byUser
+          KeySchema:
+            - { AttributeName: userId, KeyType: HASH }
+          Projection: { ProjectionType: ALL }
+
+  # 確認待ちの予定（M-03・M-16 の［はい］を待つ間）。expiresAt を過ぎたら自動で消える
+  PendingTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pendingId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pendingId, KeyType: HASH }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
+
+  # 受け取った Webhook の ID（同じイベントを2回処理しないため：F-18）。1日で自動で消える
+  DedupeTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: webhookEventId, AttributeType: S }
+      KeySchema:
+        - { AttributeName: webhookEventId, KeyType: HASH }
+      TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
+
+Outputs:
+  WebhookUrl:
+    Description: LINE Developers の「Webhook URL」に入れる
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/webhook
+  SecretName:
+    Description: 秘密情報を入れる Secrets Manager の名前
+    Value: !Sub ${AWS::StackName}/secrets
+  DeadLetterQueueUrl:
+    Description: 処理に3回失敗したイベントが入る列
+    Value: !Ref DeadLetterQueue
