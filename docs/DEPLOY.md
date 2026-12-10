@@ -8,11 +8,13 @@
 | ------------------- | --------------- | ---------------------------------------------------------- |
 | `ReceiverFunction`  | Lambda          | ① 受付。署名を確かめて SQS に入れ、すぐ 200 を返す         |
 | `ProcessorFunction` | Lambda          | ② 処理。SQS から取り出して読み取り・判定・返信をする       |
-| `HttpApi`           | API Gateway     | LINE の Webhook の入口（`POST /webhook`）                  |
+| `CalendarFunction`  | Lambda          | ③ カレンダー。購読URLに .ics で予定を返す                  |
+| `ApiFunction`       | Lambda          | ④ 画面用。LIFF の画面を返し、画面からの読み書きを受ける    |
+| `HttpApi`           | API Gateway     | 入口（`/webhook`・`/calendar/{token}`・`/app`・`/api`）    |
 | `EventQueue`        | SQS             | 処理待ちの列                                               |
 | `DeadLetterQueue`   | SQS             | 3回失敗したイベントの置き場所（原因を調べる用）            |
 | `EventsTable`       | DynamoDB        | 予定（確定・仮・シフト）                                   |
-| `PendingTable`      | DynamoDB        | 確認待ちの予定（［はい］を待つ間。1日で自動で消える）      |
+| `StateTable`        | DynamoDB        | 利用者・バイト先・グループと、確認待ちなどの一時的な値     |
 | `DedupeTable`       | DynamoDB        | 受け取った Webhook の ID（2回処理しないため。1日で消える） |
 | `Secrets`           | Secrets Manager | LINE のトークン・Claude API のキー                         |
 
@@ -93,6 +95,8 @@ sam deploy --guided --template-file infra/template.yaml
 | Stack Name                           | `chatdule`                                            |
 | AWS Region                           | `ap-southeast-2`（シドニー）                          |
 | Parameter UseFakes                   | `false`（Lambda が動くかだけ試すときは `true`）       |
+| Parameter LiffId                     | LIFF の ID（まだなければ空のまま。あとで入れ直す）    |
+| Parameter LiffChannelId              | LIFF を作った LINE ログインチャネルのチャネル ID      |
 | Confirm changes before deploy        | `y`                                                   |
 | Allow SAM CLI IAM role creation      | `y`（Lambda ごとの権限を作るため）                    |
 | Save arguments to configuration file | `y`（`samconfig.toml` に保存。GitHub には上がらない） |
@@ -135,6 +139,25 @@ sam deploy --template-file infra/template.yaml
 3. **Webhookの利用** をオンにする
 4. **Webhookの再送** をオンにする（受付で失敗したときに LINE が送り直してくれる。同じイベントは `DedupeTable` で1回だけ処理する）
 5. LINE Official Account Manager の **応答設定** で、「応答メッセージ」をオフにする（Bot の返事と二重にならないように）
+
+## 最初の1回だけ：LIFF の画面をつくる
+
+予定一覧・予定の編集・初期設定・文面の選択の画面（仕様書 4-3）。LIFF がなくても bot は動くが、ボタンが一部出ない（［文面を見る］はトークに文面を出す）。
+
+1. LINE Developers → 同じプロバイダーで **LINEログイン** のチャネルを作る（Messaging API のチャネルとは別）
+2. そのチャネルの **LIFF** タブ → **追加**
+   - サイズ：**Full**
+   - エンドポイント URL：Outputs の `LiffEndpointUrl`（`https://…/app`）
+   - Scope：`openid`・`profile` にチェック
+   - **shareTargetPicker** をオンにする（文面をシェアで送るため）
+3. できた **LIFF ID** と、チャネル基本設定の **チャネル ID** を控える
+4. もう一度デプロイして、`LiffId` と `LiffChannelId` に入れる
+
+```bash
+sam deploy --template-file infra/template.yaml --parameter-overrides LiffId=控えたLIFF_ID LiffChannelId=控えたチャネルID
+```
+
+5. LINE ログインのチャネルを **公開** にする（開発中のままだと、チャネルの管理者しか画面を開けない）
 
 ## 動いているか確かめる
 
