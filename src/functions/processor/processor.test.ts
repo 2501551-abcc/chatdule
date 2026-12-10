@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { createConsoleMessenger } from "../../adapters/console-messenger.js";
 import { createFakeAi } from "../../adapters/fake-ai.js";
-import { createMemoryEventStore, createMemoryPendingStore } from "../../adapters/memory.js";
+import {
+  createMemoryEventStore,
+  createMemoryTempStore,
+  createMemoryUserStore,
+} from "../../adapters/memory.js";
+import { defaultConfig } from "../../core/config.js";
 import type { Deps } from "../../core/ports.js";
 import { processRecords } from "./index.js";
 
@@ -9,9 +14,12 @@ function deps(): Deps {
   return {
     ai: createFakeAi(),
     events: createMemoryEventStore(),
-    pending: createMemoryPendingStore(),
+    users: createMemoryUserStore(),
+    temp: createMemoryTempStore(),
+    config: defaultConfig,
+    liffId: null,
     messenger: createConsoleMessenger(() => undefined),
-    today: () => "2026-12-09",
+    now: () => ({ date: "2026-12-09", time: "09:00" }),
     newId: () => "id1",
   };
 }

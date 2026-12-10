@@ -1,17 +1,20 @@
 // 本物と見本の切り替え。USE_FAKES=true なら全部見本で動く。
 // USE_FAKES=false のときは、Claude API・LINE・DynamoDB の本物を使う（Lambda の上で動かすとき）。
 import { randomUUID } from "node:crypto";
-import { todayJst } from "../shared/index.js";
+import { nowJst } from "../shared/index.js";
+import { defaultConfig } from "../core/config.js";
 import type { Deps } from "../core/ports.js";
 import { createClaudeAi } from "./claude-ai.js";
 import { createConsoleMessenger } from "./console-messenger.js";
-import { createDocClient, createDynamoEventStore, createDynamoPendingStore } from "./dynamodb.js";
+import {
+  createDocClient,
+  createDynamoEventStore,
+  createDynamoTempStore,
+  createDynamoUserStore,
+} from "./dynamodb.js";
 import { createFakeAi } from "./fake-ai.js";
 import { createLineMessenger } from "./line-messenger.js";
-import { createMemoryEventStore, createMemoryPendingStore } from "./memory.js";
-
-/** 確認待ちの予定を置いておく時間。仕様書では未定なので、決まるまでは1日 */
-const DEFAULT_PENDING_TTL_SECONDS = 24 * 60 * 60;
+import { createMemoryEventStore, createMemoryTempStore, createMemoryUserStore } from "./memory.js";
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name];
@@ -20,23 +23,30 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
 }
 
 export function createDeps(env: NodeJS.ProcessEnv = process.env): Deps {
-  const common = { today: () => todayJst(), newId: () => randomUUID() };
+  const common = {
+    now: () => nowJst(),
+    newId: () => randomUUID(),
+    config: defaultConfig,
+    liffId: env.LIFF_ID || null,
+  };
   if (env.USE_FAKES !== "false") {
     return {
       ...common,
       ai: createFakeAi(),
       events: createMemoryEventStore(),
-      pending: createMemoryPendingStore(),
+      users: createMemoryUserStore(),
+      temp: createMemoryTempStore(),
       messenger: createConsoleMessenger(),
     };
   }
   const db = createDocClient();
-  const pendingTtl = Number(env.PENDING_TTL_SECONDS ?? DEFAULT_PENDING_TTL_SECONDS);
+  const stateTable = required(env, "STATE_TABLE");
   return {
     ...common,
     ai: createClaudeAi(required(env, "ANTHROPIC_API_KEY")),
     events: createDynamoEventStore(db, required(env, "EVENTS_TABLE")),
-    pending: createDynamoPendingStore(db, required(env, "PENDING_TABLE"), pendingTtl),
+    users: createDynamoUserStore(db, stateTable),
+    temp: createDynamoTempStore(db, stateTable),
     messenger: createLineMessenger(required(env, "LINE_CHANNEL_ACCESS_TOKEN")),
   };
 }

@@ -1,12 +1,50 @@
 // 返信の文（仕様書 4-2 応答メッセージ一覧）。担当：E
 // 文を変えるときは、先に仕様書の 4-2 を直してから、ここを直す。
-// TODO（担当E）: M-01〜M-26 の残りを足す。ボタンは quickReply の data に「操作名:ID」を入れる。
-import { formatJp, type ScheduleEvent } from "../shared/index.js";
+// ボタンの data は「pendingId:何番目のボタンか」（postback.ts で読む）。
+import { formatJp, weekdayJp, type ScheduleEvent } from "../shared/index.js";
+import type { FreeTimeResult } from "./free-time.js";
 import type { OutgoingMessage } from "./ports.js";
 
-const when = (e: Pick<ScheduleEvent, "date" | "startTime">) => formatJp(e.date, e.startTime);
+const VAGUE_JP = { morning: "朝", noon: "昼", afternoon: "午後", evening: "夕方", night: "夜" } as const;
+
+type When = Pick<ScheduleEvent, "date" | "startTime" | "vagueTime" | "endDate">;
+type Span = Pick<ScheduleEvent, "startTime" | "endTime" | "vagueTime">;
+
+/** 「11/21(土) 11:00」「11/21(土) 夕方」「11/21(土)〜11/23(月)」 */
+export function whenText(e: When): string {
+  if (e.startTime) return formatJp(e.date, e.startTime);
+  if (e.vagueTime) return `${formatJp(e.date)} ${VAGUE_JP[e.vagueTime]}`;
+  if (e.endDate && e.endDate !== e.date) return `${formatJp(e.date)}〜${formatJp(e.endDate)}`;
+  return formatJp(e.date);
+}
+
+/** 「10:00〜13:00」「11:00〜（終わり未定）」「夕方」「終日」 */
+export function spanText(e: Span): string {
+  if (e.startTime) return e.endTime ? `${e.startTime}〜${e.endTime}` : `${e.startTime}〜（終わり未定）`;
+  if (e.vagueTime) return VAGUE_JP[e.vagueTime];
+  return "終日";
+}
+
+/** 2つ（はい・いいえ など）のボタン */
+const buttons = (pendingId: string, labels: string[]) =>
+  labels.map((label, i) => ({ label: label.slice(0, 20), data: `${pendingId}:${i}` }));
+
+/** 時間（分）を「1時間30分」「45分」に */
+export function durationText(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m}分`;
+  return m === 0 ? `${h}時間` : `${h}時間${m}分`;
+}
 
 export const messages = {
+  /** M-01 友だち追加時 */
+  m01Welcome: (settingsUri: string | null): OutgoingMessage => ({
+    text:
+      "友だち追加ありがとうございます！バイトや友だちのグループにこのアカウントを追加すると、" +
+      "シフトや予定を自動で集めて、かぶったときにお知らせします。最初に、シフト表での自分の名前を設定してください。",
+    quickReply: settingsUri ? [{ label: "設定する", uri: settingsUri }] : undefined,
+  }),
   /** M-02 使い方 */
   m02Usage: (): OutgoingMessage => ({
     text:
@@ -15,37 +53,176 @@ export const messages = {
       "③「来週空いてる時間は？」と聞くと、空き時間をお答えします",
   }),
   /** M-03 予定の確認 */
-  m03Confirm: (
-    e: Pick<ScheduleEvent, "date" | "startTime" | "place">,
-    pendingId: string,
-  ): OutgoingMessage => ({
-    text: e.place ? `${when(e)} ${e.place}で合ってる？` : `${when(e)}で合ってる？`,
-    quickReply: [
-      { label: "はい", data: `confirm:${pendingId}` },
-      { label: "いいえ", data: `reject:${pendingId}` },
-    ],
+  m03Confirm: (e: When & Pick<ScheduleEvent, "place">, pendingId: string): OutgoingMessage => ({
+    text: e.place ? `${whenText(e)} ${e.place}で合ってる？` : `${whenText(e)}で合ってる？`,
+    quickReply: buttons(pendingId, ["はい", "いいえ"]),
   }),
   /** M-04 登録完了 */
-  m04Saved: (e: ScheduleEvent): OutgoingMessage => ({ text: `${when(e)} ${e.title}を登録しました。` }),
-  /** M-06 かぶり通知（調整案は TODO：F-08） */
-  m06Clash: (a: ScheduleEvent, b: ScheduleEvent): OutgoingMessage => ({
-    text: `${when(a)}の${a.title}と、${b.title}（${b.startTime ?? ""}〜${b.endTime ?? ""}）がかぶってます。`,
+  m04Saved: (e: When & Pick<ScheduleEvent, "title">): OutgoingMessage => ({
+    text: `${whenText(e)} ${e.title}を登録しました。`,
   }),
+  /** M-04 をまとめて（シフト表など、何件も登録したとき） */
+  m04SavedMany: (events: (When & Pick<ScheduleEvent, "title">)[]): OutgoingMessage => ({
+    text: events.map((e) => `${whenText(e)} ${e.title}を登録しました。`).join("\n"),
+  }),
+  /** M-05 登録の取りやめ */
+  m05Cancelled: (): OutgoingMessage => ({ text: "登録しませんでした。" }),
+  /**
+   * M-06 かぶり通知。others が2つ以上なら1通にまとめる。
+   * draftsButton は［文面を見る］（LIFF の URL か、トークに文面を出す postback）
+   */
+  m06Clash: (
+    a: ScheduleEvent,
+    others: ScheduleEvent[],
+    proposal: string | null,
+    draftsButton: { label: string; data: string } | { label: string; uri: string } | null,
+  ): OutgoingMessage => {
+    const list = others.map((b) => `${b.title}（${spanText(b)}）`).join("、");
+    const head = `${whenText(a)}の${a.title}と、${list}がかぶってます。`;
+    return {
+      text: proposal ? `${head}\n\n調整案：${proposal}` : head,
+      quickReply: draftsButton ? [draftsButton] : undefined,
+    };
+  },
   /** M-07 予定が見つからない */
   m07NotFound: (): OutgoingMessage => ({
     text: "予定が見つかりませんでした。日時が書かれた発言を送ってください。",
   }),
+  /** M-08 空き時間／M-09 空き時間なし */
+  m08FreeTime: (label: string, result: FreeTimeResult): OutgoingMessage => {
+    const parts: string[] = [];
+    const notes: string[] = [];
+    for (const day of result.days) {
+      const head = `${formatJp(day.date)}`;
+      for (const s of day.slots) parts.push(`${head} ${s.start}〜${s.end}`);
+      if (day.openEndFrom) notes.push(`${head}は${day.openEndFrom}から終わり未定の予定あり`);
+    }
+    if (parts.length === 0) return messages.m09NoFreeTime(label);
+    if (result.tentativeCount > 0) notes.push(`仮の予定${result.tentativeCount}件あり`);
+    const text = `【${label}の空き時間】${parts.join("、")}`;
+    return { text: notes.length > 0 ? `${text}\n（${notes.join("。")}）` : text };
+  },
+  /** M-09 空き時間なし */
+  m09NoFreeTime: (label: string): OutgoingMessage => ({ text: `${label}に空いている時間はありません。` }),
   /** M-10 未対応の操作 */
   m10Unsupported: (): OutgoingMessage => ({
     text: "予定が書かれた発言を転送するか、「使い方」と送ってください。",
   }),
+  /** M-11 システムエラー */
+  m11Error: (): OutgoingMessage => ({
+    text: "ただいま処理できません。時間をおいてもう一度お試しください。",
+  }),
+  /** M-12 グループ追加時 */
+  m12GroupJoined: (): OutgoingMessage => ({
+    text:
+      "「予定かぶり防止bot」が追加されました。このbotはグループの発言を受け取りますが、" +
+      "AI（Anthropic社のClaude）で読み取るのは日時や「シフト」などの言葉を含む、予定に関する発言だけです。" +
+      "読み取った予定は、このグループでbotを使っている人それぞれの予定に登録します。" +
+      "グループには、この案内以外は送信しません。" +
+      "「入れます」「行く」などの返事は、AIを使わずに決まった言葉だけを確認します。" +
+      "グループの画像・PDFは読み取りません。Botを使っていない人の発言も読み取りの対象になります。" +
+      "不要な場合は、このアカウントをグループから退会させてください。",
+  }),
   /** M-13 予定一覧 */
-  m13List: (): OutgoingMessage => ({
-    text: "登録されている予定は、こちらから確認・修正できます。",
-    quickReply: [{ label: "予定一覧を開く", data: "openList" }],
+  m13List: (listUri: string | null): OutgoingMessage => ({
+    text: listUri
+      ? "登録されている予定は、こちらから確認・修正できます。"
+      : "登録されている予定は、こちらから確認・修正できます。（予定一覧の画面は準備中です）",
+    quickReply: listUri ? [{ label: "予定一覧を開く", uri: listUri }] : undefined,
+  }),
+  /** M-14 仮の予定のかぶり */
+  m14Tentative: (
+    groupName: string,
+    a: ScheduleEvent,
+    b: ScheduleEvent,
+    pendingId: string,
+  ): OutgoingMessage => ({
+    text: `${groupName}で${whenText(a)}の${a.title}が話されています。参加する場合、${b.title}（${spanText(b)}）とかぶります。`,
+    quickReply: buttons(pendingId, ["参加する", "参加しない"]),
+  }),
+  /** M-16 シフト表の確認 */
+  m16Shifts: (events: ScheduleEvent[], pendingId: string): OutgoingMessage => ({
+    text:
+      `シフト表から${events.length}件のシフトを読み取りました。\n` +
+      events.map((e) => `${formatJp(e.date)} ${spanText(e)}`).join("\n"),
+    quickReply: buttons(pendingId, ["登録する", "やめる"]),
+  }),
+  /** M-16（見つからない場合） */
+  m16NotFound: (name: string, settingsUri: string | null): OutgoingMessage => ({
+    text: `シフト表から${name}さんのシフトが見つかりませんでした。設定した名前を確認してください。`,
+    quickReply: settingsUri ? [{ label: "設定を開く", uri: settingsUri }] : undefined,
+  }),
+  /** M-17 交代の確認（引き受け） */
+  m17SwapConfirm: (groupName: string, e: ScheduleEvent, pendingId: string): OutgoingMessage => ({
+    text: `${groupName}で${formatJp(e.date)}のシフト交代が話されています。あなたが${formatJp(e.date)}${spanText(e)}に入る、で合っていますか？`,
+    quickReply: buttons(pendingId, ["はい", "いいえ"]),
+  }),
+  /** M-18 バイト先の選択 */
+  m18ChooseWorkplace: (names: string[], pendingId: string): OutgoingMessage => ({
+    text: "どのバイト先のシフト表ですか？",
+    quickReply: buttons(pendingId, names),
+  }),
+  /** M-19 交代の確認（依頼側） */
+  m19RemoveShift: (groupName: string, e: ScheduleEvent, pendingId: string): OutgoingMessage => ({
+    text: `${groupName}で、あなたの${formatJp(e.date)}${spanText(e)}のシフトの交代が決まったようです。このシフトを外しますか？`,
+    quickReply: buttons(pendingId, ["外す", "外さない"]),
   }),
   /** M-20 送り直しの案内 */
   m20Retry: (): OutgoingMessage => ({
     text: "登録しませんでした。日付がずれていた場合は「11/21 11時 天神」のように日付を入れて送ってください。",
   }),
+  /** M-21 バイト先の設定 */
+  m21SetWorkplace: (groupName: string, settingsUri: string | null): OutgoingMessage => ({
+    text: `${groupName}にBotを追加しました。このグループをバイト先に設定しますか？`,
+    quickReply: settingsUri ? [{ label: "設定する", uri: settingsUri }] : undefined,
+  }),
+  /** M-22 かぶるかも */
+  m22Maybe: (a: ScheduleEvent, b: ScheduleEvent): OutgoingMessage => ({
+    text: `${formatJp(a.date)}の${a.title}（${spanText(a)}）は、${b.title}（${spanText(b)}）とかぶるかもしれません。`,
+  }),
+  /** M-22 間が短い。first が終わってから second まで */
+  m22ShortGap: (first: ScheduleEvent, second: ScheduleEvent, minutes: number): OutgoingMessage => ({
+    text: `${first.title}が終わってから${second.title}まで${minutes}分しかありません。`,
+  }),
+  /** M-23 提案の段階のお知らせ。lines は「その日は…」などの文（notify.ts で作る） */
+  m23Proposal: (
+    groupName: string,
+    candidates: { label: string; swap: boolean; lines: string[] }[],
+  ): OutgoingMessage => ({
+    text: candidates
+      .map((c) => {
+        const head = c.swap
+          ? `${groupName}で${c.label}のシフトの交代が依頼されています。`
+          : `${groupName}で「${c.label}」が提案されています。`;
+        return [head, ...c.lines].join("\n");
+      })
+      .join("\n\n"),
+  }),
+  /** M-24 同じ予定の確認 */
+  m24Same: (a: ScheduleEvent, b: ScheduleEvent, pendingId: string): OutgoingMessage => ({
+    text: `${whenText(a)}の${a.title}と${b.title}は同じ予定ですか？`,
+    quickReply: buttons(pendingId, ["同じ", "別の予定"]),
+  }),
+  /** M-25 交代の転送のお願い */
+  m25SwapForward: (groupName: string, manualUri: string | null): OutgoingMessage => ({
+    text:
+      `${groupName}で、あなたがシフトの交代を引き受けたようです。交代するシフトの日時が分からなかったので、` +
+      "日時が分かる発言（依頼の発言や、店長からの連絡など）を10分以内にここに転送してください。",
+    quickReply: manualUri ? [{ label: "時間を自分で入れる", uri: manualUri }] : undefined,
+  }),
+  /** M-26 参加する予定の選択 */
+  m26ChooseJoin: (
+    groupName: string,
+    replyText: string,
+    events: ScheduleEvent[],
+    pendingId: string,
+  ): OutgoingMessage => ({
+    text: `${groupName}で「${replyText}」と送りましたね。どの予定に参加しますか？`,
+    quickReply: buttons(pendingId, [...events.map((e) => `${formatJp(e.date)} ${e.title}`), "どれでもない"]),
+  }),
+  /** ［文面を見る］を LIFF なしで押したとき：文面をそのまま出す（長押しでコピーして送ってもらう） */
+  draftsAsText: (drafts: string[]): OutgoingMessage[] => drafts.slice(0, 5).map((d) => ({ text: d })),
 };
+
+/** 曜日つきの短い日付（M-08 などで使う） */
+export const dayLabel = (date: string) => `${weekdayJp(date)}曜`;

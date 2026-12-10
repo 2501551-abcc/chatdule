@@ -1,17 +1,21 @@
-// 本物の LINE（Messaging API）。応答メッセージとプッシュメッセージを送る。担当A
-// ボタン（quickReply）は postback にして、押されたら data が ② 処理 Lambda に届く。
+// 本物の LINE（Messaging API）。応答・プッシュメッセージを送り、画像やグループの情報を取りに行く。担当A
+// ボタン（quickReply）は、data があれば postback（押されたら ② 処理 Lambda に届く）、uri があれば画面を開く。
 // ログにトークンや本文を出さないこと（仕様書 6章）。
-import type { Messenger, OutgoingMessage } from "../core/ports.js";
+import type { ContentFile, Messenger, OutgoingMessage } from "../core/ports.js";
 
-const API = "https://api.line.me/v2/bot/message";
+const API = "https://api.line.me/v2/bot";
+const DATA_API = "https://api-data.line.me/v2/bot";
 
 export function toLineMessage(m: OutgoingMessage): Record<string, unknown> {
   const message: Record<string, unknown> = { type: "text", text: m.text };
   if (m.quickReply && m.quickReply.length > 0) {
     message.quickReply = {
-      items: m.quickReply.map((q) => ({
+      items: m.quickReply.slice(0, 13).map((q) => ({
         type: "action",
-        action: { type: "postback", label: q.label, data: q.data, displayText: q.label },
+        action:
+          "uri" in q
+            ? { type: "uri", label: q.label, uri: q.uri }
+            : { type: "postback", label: q.label, data: q.data, displayText: q.label },
       })),
     };
   }
@@ -19,10 +23,11 @@ export function toLineMessage(m: OutgoingMessage): Record<string, unknown> {
 }
 
 export function createLineMessenger(accessToken: string, fetchFn: typeof fetch = fetch): Messenger {
+  const auth = { authorization: `Bearer ${accessToken}` };
   const post = async (path: string, payload: Record<string, unknown>) => {
-    const res = await fetchFn(`${API}/${path}`, {
+    const res = await fetchFn(`${API}/message/${path}`, {
       method: "POST",
-      headers: { authorization: `Bearer ${accessToken}`, "content-type": "application/json" },
+      headers: { ...auth, "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
     if (!res.ok) throw new Error(`LINE API エラー: ${path} ${res.status}`);
@@ -33,6 +38,34 @@ export function createLineMessenger(accessToken: string, fetchFn: typeof fetch =
     },
     async push(userId, messages) {
       await post("push", { to: userId, messages: messages.map(toLineMessage) });
+    },
+    async getContent(messageId): Promise<ContentFile> {
+      const res = await fetchFn(`${DATA_API}/message/${encodeURIComponent(messageId)}/content`, {
+        headers: auth,
+      });
+      if (!res.ok) throw new Error(`LINE API エラー: content ${res.status}`);
+      const mediaType = (res.headers.get("content-type") ?? "application/octet-stream").split(";")[0] ?? "";
+      return { data: new Uint8Array(await res.arrayBuffer()), mediaType: mediaType.trim() };
+    },
+    async isGroupMember(groupId, userId) {
+      const res = await fetchFn(
+        `${API}/group/${encodeURIComponent(groupId)}/member/${encodeURIComponent(userId)}`,
+        { headers: auth },
+      );
+      if (res.status === 404) return false;
+      if (!res.ok) throw new Error(`LINE API エラー: member ${res.status}`);
+      return true;
+    },
+    async getGroupName(groupId) {
+      const res = await fetchFn(`${API}/group/${encodeURIComponent(groupId)}/summary`, { headers: auth });
+      if (!res.ok) throw new Error(`LINE API エラー: summary ${res.status}`);
+      const body: unknown = await res.json();
+      return typeof body === "object" &&
+        body !== null &&
+        "groupName" in body &&
+        typeof body.groupName === "string"
+        ? body.groupName
+        : "グループ";
     },
   };
 }

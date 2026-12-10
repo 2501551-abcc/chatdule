@@ -14,12 +14,23 @@
           "vagueTime": null,
           "place": "天神"
         }
-      ]
+      ],
+      "targetRef": null,
+      "freeTimeRange": null
     }
   },
   {
     "text": "来週空いてる時間は？",
-    "result": { "intent": "freeTimeQuestion", "events": [] }
+    "result": {
+      "intent": "freeTimeQuestion",
+      "events": [],
+      "targetRef": null,
+      "freeTimeRange": {
+        "from": "2026-11-23",
+        "to": "2026-11-29",
+        "label": "来週"
+      }
+    }
   },
   {
     "text": "土曜15時から博多でご飯",
@@ -36,7 +47,9 @@
           "vagueTime": null,
           "place": "博多"
         }
-      ]
+      ],
+      "targetRef": null,
+      "freeTimeRange": null
     }
   }
 ]
