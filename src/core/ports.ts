@@ -1,28 +1,80 @@
 // core（ロジック）が外の世界を使うときの「差し込み口」。
-// 本物（Claude API・LINE・DynamoDB）も見本（fake）も、この形さえ守れば差し替えられる。
-import type { AiReadResult, AiShiftTableResult, ScheduleEvent } from "../shared/index.js";
+// 本物（Claude API・LINE・DynamoDB）も見本（fake・memory）も、この形さえ守れば差し替えられる。
+import type {
+  AiAdjustment,
+  AiContextEvent,
+  AiReadResult,
+  AiShiftTableResult,
+  BotUser,
+  GroupInfo,
+  ScheduleEvent,
+  Workplace,
+} from "../shared/index.js";
+import type { ScheduleConfig } from "./config.js";
+
+/** シフト表のファイル（画像・PDF） */
+export interface ContentFile {
+  data: Uint8Array;
+  /** "image/png" "image/jpeg" "application/pdf" など */
+  mediaType: string;
+}
 
 export interface AiReader {
   /** 発言を読み取る（Claude Haiku）。today は「明日」などの基準日 */
-  readMessage(input: { text: string; today: string; upcomingEvents: ScheduleEvent[] }): Promise<AiReadResult>;
-  /** シフト表の画像を読み取る（Claude Sonnet） */
+  readMessage(input: {
+    text: string;
+    today: string;
+    upcomingEvents: AiContextEvent[];
+  }): Promise<AiReadResult>;
+  /** シフト表の画像・PDF を読み取る（Claude Sonnet）。本人の分だけ */
   readShiftTable(input: {
-    image: Uint8Array;
+    file: ContentFile;
     nameOnShiftTable: string;
     today: string;
   }): Promise<AiShiftTableResult>;
+  /** かぶった2つの予定の調整案と文面を作る（Claude Sonnet。F-08）。fixed は動かせない方（F-14） */
+  suggestAdjustment(input: { movable: ScheduleEvent; fixed: ScheduleEvent }): Promise<AiAdjustment>;
 }
 
 export interface EventStore {
   listByUser(userId: string): Promise<ScheduleEvent[]>;
+  get(eventId: string): Promise<ScheduleEvent | null>;
   save(event: ScheduleEvent): Promise<void>;
   remove(eventId: string): Promise<void>;
 }
 
-/** LINE へ送るメッセージ。ボタンは quickReply で表す */
+/** 利用者・バイト先・グループの保存場所 */
+export interface UserStore {
+  getUser(userId: string): Promise<BotUser | null>;
+  saveUser(user: BotUser): Promise<void>;
+  /** 購読URLの文字列から利用者を探す（③ カレンダー） */
+  findByCalendarToken(token: string): Promise<BotUser | null>;
+  listWorkplaces(userId: string): Promise<Workplace[]>;
+  saveWorkplace(workplace: Workplace): Promise<void>;
+  removeWorkplace(userId: string, workplaceId: string): Promise<void>;
+  /** 利用者を見かけたグループ（初期設定でバイト先のグループを選ぶため） */
+  addUserGroup(userId: string, groupId: string): Promise<void>;
+  listUserGroups(userId: string): Promise<string[]>;
+  getGroup(groupId: string): Promise<GroupInfo | null>;
+  saveGroup(group: GroupInfo): Promise<void>;
+}
+
+/**
+ * 決まった時間だけ置いておく値（確認待ち・発言の ID・交代の見張りなど）。
+ * 値の形は使う側がスキーマで検査する。
+ */
+export interface TempStore {
+  put(key: string, value: unknown, ttlSeconds: number): Promise<void>;
+  get(key: string): Promise<unknown>;
+  /** 読むと同時に消す */
+  take(key: string): Promise<unknown>;
+  remove(key: string): Promise<void>;
+}
+
+/** LINE へ送るメッセージ。ボタンは quickReply で表す（data は postback、uri は LIFF などを開く） */
 export interface OutgoingMessage {
   text: string;
-  quickReply?: { label: string; data: string }[];
+  quickReply?: ({ label: string; data: string } | { label: string; uri: string })[];
 }
 
 export interface Messenger {
@@ -30,20 +82,24 @@ export interface Messenger {
   reply(replyToken: string, messages: OutgoingMessage[]): Promise<void>;
   /** プッシュメッセージ（月の通数に数えられる） */
   push(userId: string, messages: OutgoingMessage[]): Promise<void>;
-}
-
-/** 確認待ちの予定（M-03 で［はい］が押されるまで置いておく） */
-export interface PendingStore {
-  put(pendingId: string, event: ScheduleEvent): Promise<void>;
-  take(pendingId: string): Promise<ScheduleEvent | null>;
+  /** 送られた画像・ファイルの中身 */
+  getContent(messageId: string): Promise<ContentFile>;
+  /** その人がグループのメンバーか（F-13。登録のたびに確かめる） */
+  isGroupMember(groupId: string, userId: string): Promise<boolean>;
+  /** グループの名前 */
+  getGroupName(groupId: string): Promise<string>;
 }
 
 export interface Deps {
   ai: AiReader;
   events: EventStore;
+  users: UserStore;
+  temp: TempStore;
   messenger: Messenger;
-  pending: PendingStore;
-  /** 日本時間の今日（テストで固定できるように外から渡す） */
-  today: () => string;
+  /** 日本時間の今（テストで固定できるように外から渡す） */
+  now: () => { date: string; time: string };
   newId: () => string;
+  config: ScheduleConfig;
+  /** LIFF の ID（なければ LIFF のボタンの代わりにトークで案内する） */
+  liffId: string | null;
 }

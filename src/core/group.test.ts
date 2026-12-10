@@ -1,0 +1,268 @@
+// グループの発言の流れのテスト（仕様書 F-03・F-05・F-19・F-22・F-23）
+import { describe, expect, it } from "vitest";
+import type { AiReadResult } from "../shared/index.js";
+import { createTestDeps, readResult } from "../adapters/test-deps.js";
+import { handleGroupText, handleJoin, handleMemberLeft } from "./group.js";
+import { handlePostback } from "./postback.js";
+import { makeEvent } from "./test-helpers.js";
+
+const G = "G1";
+const say = (userId: string | undefined, text: string, messageId: string, quotedMessageId?: string) => ({
+  groupId: G,
+  userId,
+  text,
+  messageId,
+  quotedMessageId,
+});
+
+/** U1・U2 が Bot の利用者で、グループのメンバー */
+async function setup(
+  reads: Record<string, AiReadResult> = {},
+  events = [] as ReturnType<typeof makeEvent>[],
+) {
+  const t = createTestDeps({ reads, events });
+  await t.addUser("U1");
+  await t.addUser("U2");
+  t.messenger.members.add(`${G}#U1`);
+  t.messenger.members.add(`${G}#U2`);
+  // 2人とも一度発言して、このグループの利用者として覚えられている
+  await handleGroupText(say("U1", "こんにちは", "m0"), t.deps);
+  await handleGroupText(say("U2", "どうも", "m00"), t.deps);
+  return t;
+}
+
+const decided = readResult("planDecided", [
+  { title: "天神で遊ぶ", date: "2026-11-21", startTime: "11:00", place: "天神" },
+]);
+
+describe("グループの予定の自動収集（F-03）", () => {
+  it("言い出した人は確定、ほかの利用者は仮の予定で登録する。グループには返信しない", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    const byUser = Object.fromEntries(t.events.all().map((e) => [e.userId, e.status]));
+    expect(byUser).toEqual({ U1: "confirmed", U2: "tentative" });
+    expect(t.messenger.sent.filter((s) => s.to === G)).toHaveLength(0);
+  });
+
+  it("メンバーでなくなった利用者には登録しない（F-13）", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    t.messenger.members.delete(`${G}#U2`);
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    expect(t.events.all().map((e) => e.userId)).toEqual(["U1"]);
+  });
+
+  it("予定に関する言葉がない発言は AI に渡さない", async () => {
+    const t = await setup();
+    let called = 0;
+    t.deps.ai.readMessage = async () => {
+      called++;
+      return readResult("none");
+    };
+    await handleGroupText(say("U1", "ありがとう！", "m1"), t.deps);
+    expect(called).toBe(0);
+  });
+
+  it("シフトは発言した本人だけに登録する", async () => {
+    const t = await setup({
+      明日のシフト10時からです: readResult("planDecided", [
+        { title: "カフェのシフト", kind: "shift", date: "2026-11-19", startTime: "10:00", endTime: "15:00" },
+      ]),
+    });
+    await handleGroupText(say("U2", "明日のシフト10時からです", "m1"), t.deps);
+    expect(t.events.all().map((e) => e.userId)).toEqual(["U2"]);
+  });
+
+  it("仮の予定が確定した予定とかぶったら、参加するか聞く（M-14）", async () => {
+    const shift = makeEvent({
+      eventId: "s1",
+      userId: "U2",
+      kind: "shift",
+      title: "塾のシフト",
+      date: "2026-11-21",
+      startTime: "10:00",
+      endTime: "13:00",
+    });
+    const t = await setup({ 土曜11時に天神ね: decided }, [shift]);
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    const toU2 = t.messenger.sent.filter((s) => s.to === "U2").at(-1)?.message.text;
+    expect(toU2).toContain("が話されています。参加する場合、塾のシフト（10:00〜13:00）とかぶります。");
+    await handlePostback({ userId: "U2", data: t.button("参加しない", "U2") }, t.deps);
+    expect(
+      t.events
+        .all()
+        .filter((e) => e.userId === "U2")
+        .map((e) => e.eventId),
+    ).toEqual(["s1"]);
+  });
+});
+
+describe("参加の返事（F-19）", () => {
+  it("「行く」で仮の予定を確定し、「行けない」で削除する", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupText(say("U2", "行く！", "m2"), t.deps);
+    expect(t.events.all().find((e) => e.userId === "U2")?.status).toBe("confirmed");
+  });
+
+  it("「行けない」で仮の予定を削除する", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupText(say("U2", "ごめん行けない", "m2"), t.deps);
+    expect(t.events.all().filter((e) => e.userId === "U2")).toHaveLength(0);
+  });
+
+  it("仮の予定が2つあって決められなければボタンで選んでもらう（M-26）。リプライなら引用元の予定", async () => {
+    const t = await setup({
+      土曜11時に天神ね: decided,
+      日曜は15時に博多で: readResult("planDecided", [
+        { title: "博多", date: "2026-11-22", startTime: "15:00" },
+      ]),
+    });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupText(say("U1", "日曜は15時に博多で", "m2"), t.deps);
+    await handleGroupText(say("U2", "OK", "m3"), t.deps);
+    expect(t.messenger.last()?.text).toContain("どの予定に参加しますか？");
+    await handleGroupText(say("U2", "行く", "m4", "m2"), t.deps);
+    const u2 = t.events.all().filter((e) => e.userId === "U2");
+    expect(u2.find((e) => e.title === "博多")?.status).toBe("confirmed");
+    expect(u2.find((e) => e.title === "天神で遊ぶ")?.status).toBe("tentative");
+  });
+
+  it("発言者が分からない返事は使わない", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupText(say(undefined, "行く", "m2"), t.deps);
+    expect(t.events.all().find((e) => e.userId === "U2")?.status).toBe("tentative");
+  });
+});
+
+describe("変更・中止・書き足し", () => {
+  it("「中止で」で、その発言から登録した予定を全員分削除する", async () => {
+    const t = await setup({
+      土曜11時に天神ね: decided,
+      土曜の中止で: readResult("cancel", [], { targetRef: "m1" }),
+    });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupText(say("U1", "土曜の中止で", "m2"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+  });
+
+  it("「やっぱり12時で」で時刻を直す", async () => {
+    const t = await setup({
+      土曜11時に天神ね: decided,
+      やっぱり12時で: readResult("change", [{ startTime: "12:00" }], { targetRef: "m1" }),
+    });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupText(say("U1", "やっぱり12時で", "m2"), t.deps);
+    expect(t.events.all().map((e) => e.startTime)).toEqual(["12:00", "12:00"]);
+  });
+
+  it("後から決まった場所は、その予定に書き足す（通知しない）", async () => {
+    const t = await setup({
+      土曜11時ね: readResult("planDecided", [{ title: "遊ぶ", date: "2026-11-21", startTime: "11:00" }]),
+      場所は天神で: readResult("addDetail", [{ place: "天神" }], { targetRef: "m1" }),
+    });
+    await handleGroupText(say("U1", "土曜11時ね", "m1"), t.deps);
+    const before = t.messenger.sent.length;
+    await handleGroupText(say("U1", "場所は天神で", "m2"), t.deps);
+    expect(t.events.all().map((e) => e.place)).toEqual(["天神", "天神"]);
+    expect(t.messenger.sent.length).toBe(before);
+  });
+});
+
+describe("提案の段階のお知らせ（F-23）", () => {
+  const proposal = readResult("planProposed", [{ title: "遊ぶ", date: "2026-11-21", startTime: "14:00" }]);
+
+  it("前後2時間以内に予定がある利用者にだけ知らせる。登録はしない。同じ提案は1回だけ", async () => {
+    const shift = makeEvent({
+      eventId: "s1",
+      userId: "U2",
+      kind: "shift",
+      title: "塾のシフト",
+      date: "2026-11-21",
+      startTime: "10:00",
+      endTime: "13:00",
+    });
+    const t = await setup({ "土曜14時どう？": proposal }, [shift]);
+    await handleGroupText(say("U1", "土曜14時どう？", "m1"), t.deps);
+    await handleGroupText(say("U1", "土曜14時どう？", "m2"), t.deps);
+    const toU2 = t.messenger.sent.filter((s) => s.to === "U2");
+    expect(toU2).toHaveLength(1);
+    expect(toU2[0]?.message.text).toContain("10:00〜13:00に塾のシフトがあり、終わってから1時間あきます。");
+    expect(t.messenger.sent.filter((s) => s.to === "U1")).toHaveLength(0);
+    expect(t.events.all()).toHaveLength(1);
+  });
+});
+
+describe("交代（F-05・F-24）", () => {
+  const shiftU1 = makeEvent({
+    eventId: "s1",
+    userId: "U1",
+    kind: "shift",
+    title: "カフェのシフト",
+    date: "2026-11-21",
+    startTime: "10:00",
+    endTime: "13:00",
+  });
+  const request = readResult("swapRequest", [{ title: "シフト", kind: "shift", date: "2026-11-21" }]);
+
+  it("「入れます」で引き受けた人に、依頼した人のシフトの時刻で登録し、依頼した人に外すか聞く（M-19）", async () => {
+    const t = await setup({ "土曜代われる人いる？": request }, [shiftU1]);
+    await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
+    await handleGroupText(say("U2", "入れます！", "m2"), t.deps);
+    const u2 = t.events.all().find((e) => e.userId === "U2");
+    expect(u2).toMatchObject({ kind: "shift", startTime: "10:00", endTime: "13:00" });
+    expect(t.messenger.sent.filter((s) => s.to === "U1").at(-1)?.message.text).toContain(
+      "このシフトを外しますか？",
+    );
+    await handlePostback({ userId: "U1", data: t.button("外す", "U1") }, t.deps);
+    expect(t.events.all().filter((e) => e.userId === "U1")).toHaveLength(0);
+  });
+
+  it("依頼の後の5件を過ぎた「入れます」は使わない", async () => {
+    const t = await setup({ "土曜代われる人いる？": request }, [shiftU1]);
+    await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
+    for (let i = 0; i < 5; i++) await handleGroupText(say("U1", "うーん", `x${i}`), t.deps);
+    await handleGroupText(say("U2", "入れます", "m9"), t.deps);
+    expect(t.events.all().filter((e) => e.userId === "U2")).toHaveLength(0);
+  });
+
+  it("時刻が分からなければ転送を頼み（M-25）、10分以内の発言を交代の内容として読む（M-17）", async () => {
+    const { handleDirectMessage } = await import("./direct.js");
+    const t = await setup({
+      "土曜代われる人いる？": request,
+      土曜は17時から21時です: readResult("planDecided", [
+        { title: "シフト", kind: "shift", date: "2026-11-21", startTime: "17:00", endTime: "21:00" },
+      ]),
+    });
+    await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
+    await handleGroupText(say("U2", "いけます", "m2"), t.deps);
+    expect(t.messenger.last()?.text).toContain("10分以内にここに転送してください");
+    await handleDirectMessage(
+      { userId: "U2", replyToken: "r", messageId: "d1", type: "text", text: "土曜は17時から21時です" },
+      t.deps,
+    );
+    expect(t.messenger.last()?.text).toContain("あなたが11/21(土)17:00〜21:00に入る、で合っていますか？");
+    await handlePostback({ userId: "U2", data: t.button("はい", "r"), replyToken: "r" }, t.deps);
+    expect(t.events.all().find((e) => e.userId === "U2")).toMatchObject({
+      kind: "shift",
+      startTime: "17:00",
+    });
+  });
+});
+
+describe("グループの出入り", () => {
+  it("追加されたら案内（M-12）をグループに送る", async () => {
+    const t = createTestDeps();
+    await handleJoin(t.deps, G, "rt");
+    expect(t.messenger.last()?.text).toContain("「予定かぶり防止bot」が追加されました。");
+  });
+
+  it("メンバーが退出したら、そのグループの仮の予定を削除する（F-22）", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleMemberLeft(t.deps, G, ["U2"]);
+    expect(t.events.all().map((e) => e.userId)).toEqual(["U1"]);
+    expect((await t.users.getGroup(G))?.userIds).toEqual(["U1"]);
+  });
+});

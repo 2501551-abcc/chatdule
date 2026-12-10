@@ -52,3 +52,31 @@ export function formatJp(date: string, time: string | null = null): string {
 export function nowEpochSeconds(now: Date = new Date()): number {
   return Math.floor(now.getTime() / 1000);
 }
+
+/** 日本時間の「今」。日付と時刻（"2026-12-09" と "11:00"） */
+export function nowJst(now: Date = new Date()): { date: string; time: string } {
+  const iso = new Date(now.getTime() + 9 * 3_600_000).toISOString();
+  return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
+}
+
+/** 曜日の番号（0＝日曜 … 6＝土曜） */
+export function weekdayOf(date: string): number {
+  if (!DATE_PATTERN.test(date)) throw new Error(`日付の形が正しくありません: ${date}`);
+  return new Date(`${date}T00:00:00Z`).getUTCDay();
+}
+
+/** 曜日の漢字1文字（"土" など） */
+export function weekdayJp(date: string): string {
+  return WEEKDAYS[weekdayOf(date)] ?? "";
+}
+
+/** 1970年からの秒 → 日本時間の日付と時刻 */
+export function fromEpochSeconds(seconds: number): { date: string; time: string } {
+  return nowJst(new Date(seconds * 1000));
+}
+
+/** 日本時間の日付と時刻 → 1970年からの秒 */
+export function toEpochSeconds(date: string, time: string = "00:00"): number {
+  if (!DATE_PATTERN.test(date)) throw new Error(`日付の形が正しくありません: ${date}`);
+  return Math.floor(new Date(`${date}T${time}:00+09:00`).getTime() / 1000);
+}

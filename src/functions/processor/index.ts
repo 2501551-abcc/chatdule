@@ -1,20 +1,76 @@
 // ② 処理 Lambda（仕様書 5-2）。SQS から受け取った LINE のイベントを振り分ける。担当A・B
 import { createDeps } from "../../adapters/index.js";
 import { loadEnvWithSecrets } from "../../adapters/secrets.js";
-import { handleConfirm, handleDirectText } from "../../core/direct.js";
+import { handleDirectMessage, handleFollow, handleUnfollow } from "../../core/direct.js";
+import {
+  handleGroupText,
+  handleJoin,
+  handleLeave,
+  handleMemberLeft,
+  handleUnsend,
+} from "../../core/group.js";
+import { handlePostback } from "../../core/postback.js";
 import type { Deps } from "../../core/ports.js";
 import { lineEvent, type LineEvent } from "../../shared/index.js";
 
+/** LINE のイベントを種類ごとに振り分ける（仕様書 4-1） */
 export async function processLineEvent(e: LineEvent, deps: Deps): Promise<void> {
-  const userId = e.source.userId;
-  if (!userId || !e.replyToken) return;
-  if (e.source.type === "user" && e.type === "message" && e.message?.type === "text" && e.message.text) {
-    return handleDirectText({ userId, text: e.message.text, replyToken: e.replyToken }, deps);
+  const { source } = e;
+  const userId = source.userId;
+  const groupId = source.type === "group" ? source.groupId : undefined;
+
+  switch (e.type) {
+    case "follow":
+      if (userId) await handleFollow(deps, userId, e.replyToken);
+      return;
+    case "unfollow":
+      if (userId) await handleUnfollow(deps, userId);
+      return;
+    case "join":
+      if (groupId) await handleJoin(deps, groupId, e.replyToken);
+      return;
+    case "leave":
+      if (groupId) await handleLeave(deps, groupId);
+      return;
+    case "memberLeft":
+      if (groupId && e.left) {
+        const ids = e.left.members.flatMap((m) => (m.userId ? [m.userId] : []));
+        await handleMemberLeft(deps, groupId, ids);
+      }
+      return;
+    case "unsend":
+      if (e.unsend) await handleUnsend(deps, e.unsend.messageId);
+      return;
+    case "postback":
+      // ボタンは1対1のトークにだけ出す
+      if (userId && e.postback && source.type === "user") {
+        await handlePostback({ userId, data: e.postback.data, replyToken: e.replyToken }, deps);
+      }
+      return;
+    case "message": {
+      const m = e.message;
+      if (!m) return;
+      if (groupId) {
+        // グループの画像・PDF は読み取らずに破棄する
+        if (m.type === "text" && m.text) {
+          await handleGroupText(
+            { groupId, userId, messageId: m.id, text: m.text, quotedMessageId: m.quotedMessageId },
+            deps,
+          );
+        }
+        return;
+      }
+      if (source.type !== "user" || !userId) return;
+      const type = m.type === "text" || m.type === "image" || m.type === "file" ? m.type : "other";
+      await handleDirectMessage(
+        { userId, replyToken: e.replyToken, messageId: m.id, type, text: m.text },
+        deps,
+      );
+      return;
+    }
+    default:
+      return;
   }
-  if (e.type === "postback" && e.postback) {
-    return handleConfirm({ userId, data: e.postback.data, replyToken: e.replyToken }, deps);
-  }
-  // TODO（担当B）: グループの発言（F-03）、画像（F-04）、送信取消（F-21）など
 }
 
 /** SQS から届く形（使う分だけ） */

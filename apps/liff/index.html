@@ -1,0 +1,277 @@
+<!doctype html>
+<!--
+  LIFF の画面（仕様書 4-3）。初期設定・予定一覧・予定の編集・文面の選択を1つのページで出す。担当：D
+  開き方：https://liff.line.me/{LIFF ID}/settings ・ /events ・ /drafts?id=…
+  データの読み書きは ④ 画面用 Lambda（/api/...）に、LIFF の ID トークンを付けて頼む。
+  __LIFF_ID__ は ④ が返すときに本物の LIFF ID に置きかわる。
+-->
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>予定かぶり防止bot</title>
+    <script charset="utf-8" src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+    <style>
+      :root {
+        --green: #06c755;
+        --line: #e5e5e5;
+        --text: #222;
+        --sub: #777;
+        --shift: #3b82f6;
+        --play: #f59e0b;
+        --other: #8b5cf6;
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif; color: var(--text); background: #f7f7f7; }
+      main { padding: 12px 14px 96px; max-width: 560px; margin: 0 auto; }
+      h2 { font-size: 15px; color: var(--sub); margin: 20px 4px 8px; font-weight: 600; }
+      .card { background: #fff; border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; }
+      .ev { border-left: 4px solid var(--other); display: flex; gap: 10px; align-items: flex-start; cursor: pointer; }
+      .ev.shift { border-left-color: var(--shift); }
+      .ev.play { border-left-color: var(--play); }
+      .ev.tentative { border-left-style: dashed; }
+      .ev .time { min-width: 92px; font-weight: 600; font-size: 14px; }
+      .ev .title { font-size: 15px; }
+      .ev .meta { color: var(--sub); font-size: 12px; margin-top: 2px; }
+      .tag { display: inline-block; font-size: 11px; border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; color: var(--sub); }
+      .link { color: var(--green); font-size: 13px; }
+      .row { display: flex; gap: 8px; margin-top: 8px; }
+      button { font: inherit; border: 0; border-radius: 10px; padding: 11px 14px; background: var(--green); color: #fff; font-weight: 600; }
+      button.ghost { background: #fff; color: var(--text); border: 1px solid var(--line); }
+      button.danger { background: #fff; color: #d33; border: 1px solid #f3c4c4; }
+      button.wide { width: 100%; }
+      label { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+      label svg { flex: none; }
+      label span { min-width: 64px; color: var(--sub); }
+      input, select { font: inherit; flex: 1; border: 0; background: transparent; padding: 4px; min-width: 0; }
+      .sheet { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.35); display: none; align-items: flex-end; z-index: 10; }
+      .sheet.open { display: flex; }
+      .sheet .body { background: #fff; width: 100%; max-height: 90vh; overflow: auto; border-radius: 16px 16px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); }
+      .bar { position: fixed; left: 0; right: 0; bottom: 0; padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); background: #fff; border-top: 1px solid var(--line); }
+      .msg { text-align: center; color: var(--sub); padding: 40px 0; }
+      .draft { white-space: pre-wrap; }
+      .url { word-break: break-all; font-size: 12px; color: var(--sub); }
+    </style>
+  </head>
+  <body>
+    <main id="app"><p class="msg">読み込み中…</p></main>
+    <div class="sheet" id="sheet"><div class="body" id="sheetBody"></div></div>
+    <script>
+      const LIFF_ID = "__LIFF_ID__";
+      const $ = (s) => document.querySelector(s);
+      const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+      const KIND = { shift: "シフト", play: "遊び", other: "その他" };
+      // 線だけのアイコン（項目の左にそろえて置く）
+      const icon = (d) => `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#999" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+      const I = {
+        title: icon('<path d="M4 6h16M4 12h16M4 18h10"/>'),
+        date: icon('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'),
+        time: icon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+        place: icon('<path d="M12 21s-7-6.2-7-11a7 7 0 0 1 14 0c0 4.8-7 11-7 11z"/><circle cx="12" cy="10" r="2.5"/>'),
+        kind: icon('<path d="M4 7h16M4 12h16M4 17h16"/>'),
+        user: icon('<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/>'),
+      };
+      const WD = ["日", "月", "火", "水", "木", "金", "土"];
+      const dayLabel = (d) => {
+        const [y, m, dd] = d.split("-").map(Number);
+        return `${m}/${dd}(${WD[new Date(Date.UTC(y, m - 1, dd)).getUTCDay()]})`;
+      };
+      const VAGUE = { morning: "朝", noon: "昼", afternoon: "午後", evening: "夕方", night: "夜" };
+      const span = (e) => (e.startTime ? (e.endTime ? `${e.startTime}〜${e.endTime}` : `${e.startTime}〜 終わり未定`) : e.vagueTime ? VAGUE[e.vagueTime] : "終日");
+
+      async function api(method, path, body) {
+        const res = await fetch(`/api${path}`, {
+          method,
+          headers: { authorization: `Bearer ${liff.getIDToken()}`, "content-type": "application/json" },
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "ただいま処理できません");
+        return data;
+      }
+      const sheet = (html) => {
+        $("#sheetBody").innerHTML = html;
+        $("#sheet").classList.add("open");
+      };
+      const closeSheet = () => $("#sheet").classList.remove("open");
+      $("#sheet").addEventListener("click", (e) => e.target.id === "sheet" && closeSheet());
+      const fail = (e) => alert(e.message);
+
+      // ---- 予定一覧（M-13） ----
+      let events = [];
+      async function showEvents() {
+        $("#app").innerHTML = '<p class="msg">読み込み中…</p>';
+        events = (await api("GET", "/events")).events;
+        const days = {};
+        for (const e of events) (days[e.date] ??= []).push(e);
+        let html = "";
+        for (const [d, list] of Object.entries(days)) {
+          html += `<h2>${dayLabel(d)}</h2>`;
+          for (const e of list) {
+            const tent = e.status === "tentative";
+            html += `<div class="card ev ${e.kind} ${tent ? "tentative" : ""}" data-id="${esc(e.eventId)}">
+              <div class="time">${esc(span(e))}</div>
+              <div style="flex:1">
+                <div class="title">${esc(e.title)} ${tent ? '<span class="tag">仮の予定</span>' : ""}</div>
+                <div class="meta">${e.place ? esc(e.place) : '<span class="link">＋ 場所を追加</span>'} ・ ${esc(e.from)}</div>
+                ${tent ? `<div class="row"><button data-join="1" data-id="${esc(e.eventId)}">参加する</button><button class="ghost" data-join="0" data-id="${esc(e.eventId)}">参加しない</button></div>` : ""}
+              </div></div>`;
+          }
+        }
+        $("#app").innerHTML =
+          (html || '<p class="msg">これからの予定はありません</p>') +
+          '<h2>設定</h2><div class="card"><a class="link" href="#" id="toSettings">購読URL・バイト先の設定を開く</a></div>' +
+          '<div class="bar"><button class="wide" id="addBtn">＋ 予定を追加</button></div>';
+        $("#addBtn").onclick = () => editEvent(null);
+        $("#toSettings").onclick = (ev) => (ev.preventDefault(), showSettings());
+        document.querySelectorAll(".ev").forEach((el) => (el.onclick = () => editEvent(events.find((x) => x.eventId === el.dataset.id))));
+        document.querySelectorAll("[data-join]").forEach(
+          (b) =>
+            (b.onclick = async (ev) => {
+              ev.stopPropagation();
+              await api("POST", `/events/${b.dataset.id}/join`, { join: b.dataset.join === "1" }).catch(fail);
+              showEvents();
+            }),
+        );
+      }
+
+      // ---- 予定の編集 ----
+      function editEvent(e) {
+        const v = e ?? { title: "", kind: "play", date: new Date().toISOString().slice(0, 10), startTime: null, endTime: null, place: null };
+        const places = [...new Set(events.map((x) => x.place).filter(Boolean))];
+        sheet(`
+          <h2>${e ? "予定の編集" : "予定の追加"}</h2>
+          ${e ? `<p class="meta" style="color:var(--sub);font-size:12px">登録したトーク：${esc(e.from)}</p>` : ""}
+          <label>${I.title}<span>予定名</span><input id="f_title" value="${esc(v.title)}" /></label>
+          <label>${I.date}<span>日付</span><input id="f_date" type="date" value="${esc(v.date)}" /></label>
+          <label>${I.time}<span>開始</span><input id="f_start" type="time" value="${esc(v.startTime ?? "")}" /></label>
+          <label>${I.time}<span>終了</span><input id="f_end" type="time" value="${esc(v.endTime ?? "")}" placeholder="未定" />${v.endTime ? "" : '<small style="color:var(--sub)">未定</small>'}</label>
+          <label>${I.place}<span>場所</span><input id="f_place" list="places" value="${esc(v.place ?? "")}" enterkeyhint="done" /></label>
+          <datalist id="places">${places.map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
+          <label>${I.kind}<span>種類</span><select id="f_kind">${Object.entries(KIND).map(([k, n]) => `<option value="${k}" ${k === v.kind ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+          <div class="row"><button class="wide" id="save">保存する</button></div>
+          ${e ? '<div class="row"><button class="danger wide" id="del">削除する</button></div>' : ""}
+        `);
+        // キーボードで［保存する］が隠れないように、入力中の欄を見える所に出す
+        document.querySelectorAll("#sheetBody input").forEach((i) => i.addEventListener("focus", () => setTimeout(() => i.scrollIntoView({ block: "center" }), 300)));
+        $("#save").onclick = async () => {
+          const body = {
+            title: $("#f_title").value.trim(),
+            kind: $("#f_kind").value,
+            date: $("#f_date").value,
+            startTime: $("#f_start").value || null,
+            endTime: $("#f_end").value || null,
+            endDate: e?.endDate ?? null,
+            place: $("#f_place").value.trim() || null,
+          };
+          try {
+            const r = e ? await api("PUT", `/events/${e.eventId}`, body) : await api("POST", "/events", body);
+            if (r.notices?.length) alert(r.notices.join("\n"));
+            closeSheet();
+            showEvents();
+          } catch (err) {
+            fail(err);
+          }
+        };
+        if (e)
+          $("#del").onclick = async () => {
+            if (!confirm("この予定を削除しますか？")) return;
+            await api("DELETE", `/events/${e.eventId}`).catch(fail);
+            closeSheet();
+            showEvents();
+          };
+      }
+
+      // ---- 初期設定（M-01 の［設定する］） ----
+      async function showSettings() {
+        $("#app").innerHTML = '<p class="msg">読み込み中…</p>';
+        const me = await api("GET", "/me");
+        const groupOpts = (sel) =>
+          '<option value="">（グループなし）</option>' +
+          me.groups.map((g) => `<option value="${esc(g.groupId)}" ${g.groupId === sel ? "selected" : ""}>${esc(g.name)}</option>`).join("");
+        const wpForm = (w, i) => `
+          <div class="card" data-wp="${i}">
+            <label>${I.title}<span>バイト先</span><input class="w_name" value="${esc(w.name)}" placeholder="例：カフェ" /></label>
+            <label>${I.user}<span>表での名前</span><input class="w_nm" value="${esc(w.nameOnShiftTable)}" placeholder="シフト表に書かれる名前" /></label>
+            <label>${I.kind}<span>グループ</span><select class="w_g">${groupOpts(w.groupId)}</select></label>
+            <div class="row"><button class="w_save">保存する</button>${w.workplaceId ? '<button class="danger w_del">削除</button>' : ""}</div>
+          </div>`;
+        const list = [...me.workplaces, { workplaceId: null, name: "", nameOnShiftTable: "", groupId: null }];
+        const webcal = me.calendarUrl.replace(/^https:/, "webcal:");
+        $("#app").innerHTML = `
+          <h2>バイト先（シフト表での自分の名前）</h2>
+          ${list.map(wpForm).join("")}
+          <p class="meta" style="color:var(--sub);font-size:12px;margin:0 4px">グループは、Bot がいて自分が発言したことのあるグループから選べます。</p>
+          <h2>カレンダー</h2>
+          <div class="card">
+            <div class="url">${esc(me.calendarUrl)}</div>
+            <div class="row"><button id="addCal">カレンダーに追加</button><button class="ghost" id="copy">URL をコピー</button></div>
+            <p style="font-size:12px;color:var(--sub)">Google カレンダーは、パソコンのブラウザで「URL で追加」にこの URL を入れてください。</p>
+            <div class="row"><button class="ghost" id="reissue">URL を再発行する</button></div>
+          </div>
+          <div class="card"><a class="link" href="#" id="toEvents">予定一覧を開く</a></div>`;
+        document.querySelectorAll("[data-wp]").forEach((card) => {
+          const w = list[Number(card.dataset.wp)];
+          card.querySelector(".w_save").onclick = async () => {
+            await api("POST", "/workplaces", {
+              workplaceId: w.workplaceId,
+              name: card.querySelector(".w_name").value.trim(),
+              nameOnShiftTable: card.querySelector(".w_nm").value.trim(),
+              groupId: card.querySelector(".w_g").value || null,
+            }).catch(fail);
+            showSettings();
+          };
+          const del = card.querySelector(".w_del");
+          if (del) del.onclick = async () => (await api("DELETE", `/workplaces/${w.workplaceId}`).catch(fail), showSettings());
+        });
+        $("#addCal").onclick = () => liff.openWindow({ url: webcal, external: true });
+        $("#copy").onclick = async () => {
+          await navigator.clipboard?.writeText(me.calendarUrl);
+          alert("コピーしました");
+        };
+        $("#reissue").onclick = async () => {
+          if (!confirm("古い URL は使えなくなります。再発行しますか？")) return;
+          await api("POST", "/calendar/reissue").catch(fail);
+          showSettings();
+        };
+        $("#toEvents").onclick = (ev) => (ev.preventDefault(), showEvents());
+      }
+
+      // ---- 文面の選択（M-06 の［文面を見る］） ----
+      async function showDrafts(id) {
+        const { drafts } = await api("GET", `/drafts/${encodeURIComponent(id)}`);
+        $("#app").innerHTML =
+          "<h2>送る文面を選んでください</h2>" +
+          drafts.map((d, i) => `<div class="card"><div class="draft">${esc(d)}</div><div class="row"><button data-i="${i}">この文面を送る</button></div></div>`).join("");
+        document.querySelectorAll("[data-i]").forEach(
+          (b) =>
+            (b.onclick = async () => {
+              const text = drafts[Number(b.dataset.i)];
+              // 送るのは必ず利用者本人（シェア機能で、自分の名前で送る）
+              if (liff.isApiAvailable("shareTargetPicker")) {
+                const r = await liff.shareTargetPicker([{ type: "text", text }]).catch(fail);
+                if (r) liff.closeWindow();
+              } else {
+                await navigator.clipboard?.writeText(text);
+                alert("コピーしました。トークに貼り付けて送ってください。");
+              }
+            }),
+        );
+      }
+
+      (async () => {
+        try {
+          await liff.init({ liffId: LIFF_ID });
+          if (!liff.isLoggedIn()) return liff.login({ redirectUri: location.href });
+          const page = location.pathname.replace(/^\/app/, "");
+          const id = new URLSearchParams(location.search).get("id");
+          if (page.startsWith("/settings")) await showSettings();
+          else if (page.startsWith("/drafts") && id) await showDrafts(id);
+          else await showEvents();
+        } catch (e) {
+          $("#app").innerHTML = `<p class="msg">${esc(e.message || "読み込めませんでした")}</p>`;
+        }
+      })();
+    </script>
+  </body>
+</html>

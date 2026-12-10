@@ -32,6 +32,8 @@ describe("本物の AI（Claude API）", () => {
           place: "天神",
         },
       ],
+      targetRef: null,
+      freeTimeRange: null,
     };
     const calls: unknown[] = [];
     const ai = createClaudeAi("key", fakeClient(result, calls));
@@ -51,5 +53,39 @@ describe("本物の AI（Claude API）", () => {
   it("返事がなければエラーにする", async () => {
     const ai = createClaudeAi("key", fakeClient(null));
     await expect(ai.readMessage(input)).rejects.toThrow("AI の返事の形が違います: (返事がない)");
+  });
+
+  it("調整案は Sonnet で作り、形をスキーマで固定する", async () => {
+    const calls: unknown[] = [];
+    const adj = { proposal: "14時からにずらせないか聞く", drafts: ["14時からにできない？"] };
+    const ai = createClaudeAi("key", fakeClient(adj, calls));
+    const e = {
+      eventId: "e",
+      userId: "U",
+      title: "天神",
+      kind: "play" as const,
+      status: "confirmed" as const,
+      date: "2026-12-12",
+      startTime: "11:00",
+      endTime: null,
+      endDate: null,
+      vagueTime: null,
+      place: "天神",
+      workplaceId: null,
+      source: { type: "direct" as const, groupId: null, messageId: null },
+    };
+    expect(await ai.suggestAdjustment({ movable: e, fixed: { ...e, kind: "shift" } })).toEqual(adj);
+    expect(calls[0]).toMatchObject({ model: "claude-sonnet-5-5" });
+  });
+
+  it("PDF のシフト表は document として送る", async () => {
+    const calls: unknown[] = [];
+    const ai = createClaudeAi("key", fakeClient({ shifts: [] }, calls));
+    await ai.readShiftTable({
+      file: { data: new Uint8Array([1]), mediaType: "application/pdf" },
+      nameOnShiftTable: "山田",
+      today: "2026-12-09",
+    });
+    expect(JSON.stringify(calls[0])).toContain('"type":"document"');
   });
 });

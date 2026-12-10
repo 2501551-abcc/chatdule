@@ -58,6 +58,18 @@ export const workplace = z.object({
   groupId: z.string().nullable(),
 });
 
+/** AI に渡す「これからの予定」（グループの発言を読むときは、そのグループから登録した予定だけ） */
+export const aiContextEvent = z.object({
+  /** どの予定の話かを AI に答えてもらうための目印（グループの予定は元の発言の ID） */
+  ref: z.string(),
+  title: z.string(),
+  kind: eventKind,
+  date: dateString,
+  startTime: timeString.nullable(),
+  endTime: timeString.nullable(),
+  place: z.string().nullable(),
+});
+
 /** AIが発言を読み取った結果（Claude API はこの形の JSON だけを返す） */
 export const aiReadResult = z.object({
   /** 発言の種類 */
@@ -67,6 +79,7 @@ export const aiReadResult = z.object({
     "swapRequest", // 交代の依頼
     "change", // 変更
     "cancel", // 中止
+    "addDetail", // 決まった予定に、後から場所や時刻を書き足す
     "freeTimeQuestion", // 空き時間の質問
     "none", // どれでもない
   ]),
@@ -82,6 +95,18 @@ export const aiReadResult = z.object({
       place: z.string().nullable(),
     }),
   ),
+  /** change・cancel・addDetail のとき、どの予定の話か（aiContextEvent の ref）。分からなければ null */
+  targetRef: z.string().nullable(),
+  /** freeTimeQuestion のとき、聞かれている期間。分からなければ null */
+  freeTimeRange: z.object({ from: dateString, to: dateString, label: z.string() }).nullable(),
+});
+
+/** 調整案と文面（F-08。Claude Sonnet が作る） */
+export const aiAdjustment = z.object({
+  /** 調整案（例：「14時からにずらせないか聞く」） */
+  proposal: z.string(),
+  /** 相手に送る文面の候補 */
+  drafts: z.array(z.string()),
 });
 
 /** シフト表を読み取った結果 */
@@ -100,7 +125,6 @@ export const lineWebhookBody = z.object({
 
 /**
  * LINE のイベント1つ（② 処理 Lambda で使う分だけ検査する）。知らない項目はそのまま通す。
- * グループの発言・画像・送信取消などを扱うときは、ここに項目を足す（担当B と相談）。
  */
 export const lineEvent = z
   .object({
@@ -112,12 +136,124 @@ export const lineEvent = z
         type: z.enum(["user", "group", "room"]),
         userId: z.string().optional(),
         groupId: z.string().optional(),
+        roomId: z.string().optional(),
       })
       .passthrough(),
-    message: z.object({ type: z.string(), text: z.string().optional() }).passthrough().optional(),
+    message: z
+      .object({
+        id: z.string().optional(),
+        type: z.string(),
+        text: z.string().optional(),
+        /** リプライのときの引用元の発言 ID */
+        quotedMessageId: z.string().optional(),
+      })
+      .passthrough()
+      .optional(),
     postback: z.object({ data: z.string() }).passthrough().optional(),
+    /** 送信取消 */
+    unsend: z.object({ messageId: z.string() }).optional(),
+    /** メンバーの退出 */
+    left: z
+      .object({ members: z.array(z.object({ userId: z.string().optional() }).passthrough()) })
+      .optional(),
   })
   .passthrough();
+
+/** Bot を追加したグループ */
+export const groupInfo = z.object({
+  groupId: z.string().min(1),
+  name: z.string(),
+  /** このグループで見かけた利用者（登録の前に、毎回メンバーかどうか LINE に確かめる：F-13） */
+  userIds: z.array(z.string()),
+  /** Bot がグループから外されたら false（F-17） */
+  active: z.boolean(),
+});
+
+/**
+ * ボタンが押されるのを待っている操作。ボタンの data は「pendingId:何番目のボタンか」。
+ * 押されたら取り出して消す（2回押されても1回だけ動く）。
+ */
+export const pendingAction = z.discriminatedUnion("type", [
+  /** M-03 予定の確認［はい］［いいえ］ */
+  z.object({ type: z.literal("confirmEvent"), event: scheduleEvent }),
+  /** M-16 シフト表の確認［登録する］［やめる］ */
+  z.object({ type: z.literal("confirmShifts"), events: z.array(scheduleEvent) }),
+  /** M-18 どのバイト先のシフト表か［バイト先1］［バイト先2］… */
+  z.object({
+    type: z.literal("chooseWorkplace"),
+    messageId: z.string(),
+    workplaceIds: z.array(z.string()),
+  }),
+  /** M-17 交代の確認（引き受け）［はい］［いいえ］。依頼した人のシフトがあれば、登録後に M-19 を送る */
+  z.object({
+    type: z.literal("confirmSwap"),
+    event: scheduleEvent,
+    requester: z.object({ userId: z.string(), eventId: z.string() }).nullable(),
+  }),
+  /** M-19 交代の確認（依頼側）［外す］［外さない］ */
+  z.object({ type: z.literal("removeShift"), eventId: z.string() }),
+  /** M-24 同じ予定の確認［同じ］［別の予定］ */
+  z.object({ type: z.literal("sameEvent"), keepEventId: z.string(), dropEventId: z.string() }),
+  /** M-14 仮の予定のかぶり［参加する］［参加しない］ */
+  z.object({ type: z.literal("joinTentative"), eventId: z.string() }),
+  /** M-26 参加する予定の選択［予定1］［予定2］…［どれでもない］ */
+  z.object({ type: z.literal("chooseJoin"), eventIds: z.array(z.string()) }),
+  /** M-06 調整の文面［文面を見る］（LIFF がまだないときは、トークに文面を出す） */
+  z.object({ type: z.literal("showDrafts"), drafts: z.array(z.string()) }),
+]);
+
+/** LIFF の画面から送られる予定（追加・修正。F-15・UC-09） */
+export const eventInput = z.object({
+  title: z.string().trim().min(1).max(100),
+  kind: eventKind,
+  date: dateString,
+  startTime: timeString.nullable(),
+  endTime: timeString.nullable(),
+  endDate: dateString.nullable(),
+  place: z.string().trim().max(100).nullable(),
+});
+
+/** LIFF の画面から送られるバイト先の設定（F-01） */
+export const workplaceInput = z.object({
+  workplaceId: z.string().min(1).nullable(),
+  name: z.string().trim().min(1).max(50),
+  nameOnShiftTable: z.string().trim().min(1).max(50),
+  groupId: z.string().min(1).nullable(),
+});
+
+/** 確認待ちの記録。ボタンを押せるのは userId の人だけ */
+export const pendingRecord = z.object({ userId: z.string(), action: pendingAction });
+
+/** 一時保存する発言の記録（本文は保存しない。F-12・F-21） */
+export const messageLog = z.object({
+  messageId: z.string(),
+  groupId: z.string().nullable(),
+  userId: z.string().nullable(),
+  /** この発言だけを元に登録した予定 */
+  eventIds: z.array(z.string()),
+  /** この発言から作った確認待ち（送信取消されたら消す） */
+  pendingIds: z.array(z.string()),
+});
+
+/** グループで出た交代の依頼（後の5件の発言を見張る：F-05・F-12①） */
+export const swapWatch = z.object({
+  requestMessageId: z.string(),
+  requesterUserId: z.string().nullable(),
+  date: dateString.nullable(),
+  startTime: timeString.nullable(),
+  endTime: timeString.nullable(),
+  /** あと何件の発言を見るか */
+  remaining: z.number().int(),
+  /** 引き受ける言葉を言った人 */
+  acceptors: z.array(z.string()),
+});
+
+/** 交代の転送を頼んで待っている間（F-24：10分） */
+export const swapForwardWait = z.object({
+  groupId: z.string(),
+  groupName: z.string(),
+  requester: z.object({ userId: z.string(), eventId: z.string() }).nullable(),
+});
 
 export type EventKind = z.infer<typeof eventKind>;
 export type EventStatus = z.infer<typeof eventStatus>;
@@ -128,3 +264,13 @@ export type AiReadResult = z.infer<typeof aiReadResult>;
 export type AiShiftTableResult = z.infer<typeof aiShiftTableResult>;
 export type LineWebhookBody = z.infer<typeof lineWebhookBody>;
 export type LineEvent = z.infer<typeof lineEvent>;
+export type AiContextEvent = z.infer<typeof aiContextEvent>;
+export type AiAdjustment = z.infer<typeof aiAdjustment>;
+export type GroupInfo = z.infer<typeof groupInfo>;
+export type PendingAction = z.infer<typeof pendingAction>;
+export type PendingRecord = z.infer<typeof pendingRecord>;
+export type EventInput = z.infer<typeof eventInput>;
+export type WorkplaceInput = z.infer<typeof workplaceInput>;
+export type MessageLog = z.infer<typeof messageLog>;
+export type SwapWatch = z.infer<typeof swapWatch>;
+export type SwapForwardWait = z.infer<typeof swapForwardWait>;

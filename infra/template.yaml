@@ -5,9 +5,7 @@
 # - Lambda の権限は、関数ごとに必要なものだけを Policies に書く（SAM が役割を作る）
 # - サーバーを常に動かすサービスは使わない（Lambda・API Gateway・SQS・DynamoDB はどれも使った分だけ）
 #
-# まだここにないもの（作る担当が決まったら足す）：
-# - ③ カレンダー用 Lambda（F-10）、④ 画面用 Lambda（LIFF）、LIFF の画面の配信（CloudFront＋S3）
-# - 利用者・バイト先・グループの表（DB設計で決める）
+# LIFF の画面は CloudFront＋S3 の代わりに ④ 画面用 Lambda から返す（D-09 で調整中）。
 AWSTemplateFormatVersion: "2010-09-09"
 Transform: AWS::Serverless-2016-10-31
 Description: Chatdule LINE予定かぶり防止bot
@@ -18,6 +16,14 @@ Parameters:
     Default: "false"
     AllowedValues: ["true", "false"]
     Description: true にすると AI・LINE・DB を見本で動かす（Lambda が動くかだけ試すとき）
+  LiffId:
+    Type: String
+    Default: ""
+    Description: LIFF アプリの ID（LINE Developers の LIFF タブ）。空なら LIFF のボタンを出さない
+  LiffChannelId:
+    Type: String
+    Default: ""
+    Description: LIFF を作った LINE ログインチャネルのチャネル ID（ID トークンの確認に使う）
 
 Globals:
   Function:
@@ -27,6 +33,10 @@ Globals:
       Variables:
         SECRET_ID: !Ref Secrets
         NODE_OPTIONS: --enable-source-maps
+        USE_FAKES: !Ref UseFakes
+        EVENTS_TABLE: !Ref EventsTable
+        STATE_TABLE: !Ref StateTable
+        LIFF_ID: !Ref LiffId
 
 Resources:
   # LINE のトークン・Claude API のキー。値はデプロイのあとにコンソールで入れる（コードや GitHub に書かない）
@@ -67,15 +77,10 @@ Resources:
       CodeUri: ../dist/processor
       Policies:
         - DynamoDBCrudPolicy: { TableName: !Ref EventsTable }
-        - DynamoDBCrudPolicy: { TableName: !Ref PendingTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref StateTable }
         - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref Secrets }
       MemorySize: 512
       Timeout: 60
-      Environment:
-        Variables:
-          USE_FAKES: !Ref UseFakes
-          EVENTS_TABLE: !Ref EventsTable
-          PENDING_TABLE: !Ref PendingTable
       Events:
         Queue:
           Type: SQS
@@ -83,6 +88,49 @@ Resources:
             Queue: !GetAtt EventQueue.Arn
             BatchSize: 5
             FunctionResponseTypes: [ReportBatchItemFailures]
+
+  # ③ カレンダー：webcal の購読に、確定した予定を .ics で返す（F-10）
+  CalendarFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../dist/calendar
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref EventsTable }
+        - DynamoDBReadPolicy: { TableName: !Ref StateTable }
+      MemorySize: 256
+      Timeout: 10
+      Events:
+        Calendar:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref HttpApi
+            Path: /calendar/{token}
+            Method: GET
+
+  # ④ 画面用：LIFF の画面を返し、画面からの読み書きを受け付ける（ID トークンを確かめる）
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../dist/api
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref EventsTable }
+        - DynamoDBCrudPolicy: { TableName: !Ref StateTable }
+        - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref Secrets }
+      MemorySize: 256
+      Timeout: 30
+      Environment:
+        Variables:
+          LIFF_CHANNEL_ID: !Ref LiffChannelId
+      Events:
+        App:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: /app, Method: GET }
+        AppPages:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: "/app/{proxy+}", Method: GET }
+        Api:
+          Type: HttpApi
+          Properties: { ApiId: !Ref HttpApi, Path: "/api/{proxy+}", Method: ANY }
 
   HttpApi:
     Type: AWS::Serverless::HttpApi
@@ -120,15 +168,20 @@ Resources:
             - { AttributeName: userId, KeyType: HASH }
           Projection: { ProjectionType: ALL }
 
-  # 確認待ちの予定（M-03・M-16 の［はい］を待つ間）。expiresAt を過ぎたら自動で消える
-  PendingTable:
+  # 利用者・バイト先・グループと、一時的な値（確認待ち・発言の ID・交代の見張りなど）。
+  # キーは pk と sk（src/adapters/dynamodb.ts の createDynamoUserStore を見る）。一時的な値は expiresAt で自動で消える
+  StateTable:
     Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
     Properties:
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
-        - { AttributeName: pendingId, AttributeType: S }
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
       KeySchema:
-        - { AttributeName: pendingId, KeyType: HASH }
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
       TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
   # 受け取った Webhook の ID（同じイベントを2回処理しないため：F-18）。1日で自動で消える
@@ -146,6 +199,9 @@ Outputs:
   WebhookUrl:
     Description: LINE Developers の「Webhook URL」に入れる
     Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/webhook
+  LiffEndpointUrl:
+    Description: LINE Developers の LIFF の「エンドポイント URL」に入れる
+    Value: !Sub https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com/app
   SecretName:
     Description: 秘密情報を入れる Secrets Manager の名前
     Value: !Sub ${AWS::StackName}/secrets

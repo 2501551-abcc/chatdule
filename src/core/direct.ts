@@ -1,35 +1,116 @@
-// 1対1のトークで受け取ったメッセージの処理（仕様書 4-1「判断の順番」・F-06）。
-// TODO（担当B）: 0．交代の転送受付（F-24）と、2．画像（シフト表）を足す。
-import type { ScheduleEvent } from "../shared/index.js";
-import { findClashes } from "./clash.js";
+// 1対1のトークで受け取ったメッセージの処理（仕様書 4-1「判断の順番」・F-04・F-06・F-24）。担当：B
+import {
+  addDays,
+  messageLog,
+  swapForwardWait,
+  type BotUser,
+  type ScheduleEvent,
+  type Workplace,
+} from "../shared/index.js";
+import { findFreeTime } from "./free-time.js";
 import { messages } from "./messages.js";
 import type { Deps } from "./ports.js";
 import { hasScheduleWords } from "./prefilter.js";
+import { createPending, liffUri, loadEvents, replyOrPush } from "./schedule.js";
 
-export async function handleDirectText(
-  input: { userId: string; text: string; replyToken: string },
+export interface DirectMessage {
+  userId: string;
+  replyToken?: string;
+  messageId?: string;
+  /** text・image・file 以外（スタンプ・位置情報など）は "other" */
+  type: "text" | "image" | "file" | "other";
+  text?: string;
+}
+
+/** 利用者がいなければ作る（Bot を公開する前に友だち追加した人など） */
+export async function ensureUser(deps: Deps, userId: string): Promise<BotUser> {
+  const found = await deps.users.getUser(userId);
+  if (found) {
+    if (!found.blocked) return found;
+    const unblocked = { ...found, blocked: false };
+    await deps.users.saveUser(unblocked);
+    return unblocked;
+  }
+  const user: BotUser = {
+    userId,
+    displayName: "",
+    calendarToken: `${deps.newId()}${deps.newId()}`,
+    blocked: false,
+  };
+  await deps.users.saveUser(user);
+  return user;
+}
+
+/** 発言と、そこから作った確認待ち・予定を覚えておく（送信取消のため：F-21） */
+export async function logMessage(
   deps: Deps,
+  log: {
+    messageId?: string;
+    groupId: string | null;
+    userId: string | null;
+    eventIds?: string[];
+    pendingIds?: string[];
+  },
 ): Promise<void> {
-  const { userId, text, replyToken } = input;
-  const reply = (...m: Parameters<Deps["messenger"]["reply"]>[1]) => deps.messenger.reply(replyToken, m);
+  if (!log.messageId) return;
+  const key = `msg#${log.messageId}`;
+  const before = messageLog.safeParse(await deps.temp.get(key));
+  const prev = before.success ? before.data : null;
+  await deps.temp.put(
+    key,
+    {
+      messageId: log.messageId,
+      groupId: log.groupId,
+      userId: log.userId,
+      eventIds: [...(prev?.eventIds ?? []), ...(log.eventIds ?? [])],
+      pendingIds: [...(prev?.pendingIds ?? []), ...(log.pendingIds ?? [])],
+    },
+    deps.config.messageLogSeconds,
+  );
+}
+
+export async function handleDirectMessage(m: DirectMessage, deps: Deps): Promise<void> {
+  const { userId, replyToken } = m;
+  const send = (...ms: Parameters<typeof replyOrPush>[3]) => replyOrPush(deps, replyToken, userId, ms);
+  await ensureUser(deps, userId);
+
+  // 0．交代の転送を頼んでから10分以内の発言は、交代の内容として読む（F-24）
+  if (m.type === "text" && m.text) {
+    const wait = swapForwardWait.safeParse(await deps.temp.get(`swapwait#${userId}`));
+    if (wait.success) return handleSwapForward(deps, m, wait.data);
+  }
 
   // 1．決まった言葉
-  if (text === "使い方") return reply(messages.m02Usage());
-  if (text === "予定") return reply(messages.m13List());
+  if (m.type === "text" && m.text === "使い方") return send(messages.m02Usage());
+  if (m.type === "text" && m.text === "予定") return send(messages.m13List(liffUri(deps, "/events")));
+
+  // 2．画像・PDF はシフト表として読む
+  if ((m.type === "image" || m.type === "file") && m.messageId) {
+    return handleShiftTable(deps, userId, m.messageId, replyToken);
+  }
 
   // 3．予定に関する言葉がなければ AI に渡さない
-  if (!hasScheduleWords(text)) return reply(messages.m10Unsupported());
+  if (m.type !== "text" || !m.text || !hasScheduleWords(m.text)) return send(messages.m10Unsupported());
 
   // 4．AI で読み取る
-  const upcoming = await deps.events.listByUser(userId);
-  const result = await deps.ai.readMessage({ text, today: deps.today(), upcomingEvents: upcoming });
+  const today = deps.now().date;
+  let result;
+  try {
+    result = await deps.ai.readMessage({ text: m.text, today, upcomingEvents: [] });
+  } catch (e) {
+    console.error("AI の読み取りに失敗しました", e instanceof Error ? e.name : "unknown");
+    return send(messages.m11Error());
+  }
 
   if (result.intent === "freeTimeQuestion") {
-    // TODO（担当C）: 空き時間（F-09・M-08）
-    return reply({ text: "（空き時間の機能は作成中です）" });
+    const range = result.freeTimeRange ?? { from: today, to: addDays(today, 6), label: "これから1週間" };
+    const events = await loadEvents(deps, userId);
+    const free = findFreeTime({ from: range.from, to: range.to, events, now: deps.now() }, deps.config);
+    return send(messages.m08FreeTime(range.label, free));
   }
-  const found = result.events[0];
-  if (!found || !found.date) return reply(messages.m07NotFound());
+
+  const found = result.intent === "none" ? undefined : result.events.find((e) => e.date);
+  if (!found || !found.date) return send(messages.m07NotFound());
 
   const event: ScheduleEvent = {
     eventId: deps.newId(),
@@ -41,32 +122,143 @@ export async function handleDirectText(
     startTime: found.startTime,
     endTime: found.endTime,
     endDate: found.endDate,
-    vagueTime: found.vagueTime,
+    vagueTime: found.startTime ? null : found.vagueTime,
     place: found.place,
     workplaceId: null,
-    source: { type: "direct", groupId: null, messageId: null },
+    source: { type: "direct", groupId: null, messageId: m.messageId ?? null },
   };
-  const pendingId = deps.newId();
-  await deps.pending.put(pendingId, event);
-  return reply(messages.m03Confirm(event, pendingId));
+  const pendingId = await createPending(deps, userId, { type: "confirmEvent", event });
+  await logMessage(deps, { messageId: m.messageId, groupId: null, userId, pendingIds: [pendingId] });
+  return send(messages.m03Confirm(event, pendingId));
 }
 
-/** M-03 の［はい］［いいえ］が押されたとき */
-export async function handleConfirm(
-  input: { userId: string; data: string; replyToken: string },
+/** F-24：交代の内容として読み取り、M-17 で確認する */
+async function handleSwapForward(
   deps: Deps,
+  m: DirectMessage,
+  wait: { groupId: string; groupName: string; requester: { userId: string; eventId: string } | null },
 ): Promise<void> {
-  const [action, pendingId] = input.data.split(":");
-  if (!pendingId) return;
-  const event = await deps.pending.take(pendingId);
-  if (!event || event.userId !== input.userId) return;
+  const send = (...ms: Parameters<typeof replyOrPush>[3]) => replyOrPush(deps, m.replyToken, m.userId, ms);
+  let result;
+  try {
+    result = await deps.ai.readMessage({ text: m.text ?? "", today: deps.now().date, upcomingEvents: [] });
+  } catch (e) {
+    console.error("AI の読み取りに失敗しました", e instanceof Error ? e.name : "unknown");
+    return send(messages.m11Error());
+  }
+  const found = result.events.find((e) => e.date && e.startTime);
+  if (!found || !found.date) return send(messages.m07NotFound());
+  await deps.temp.remove(`swapwait#${m.userId}`);
+  const workplaces = await deps.users.listWorkplaces(m.userId);
+  const wp = workplaces.find((w) => w.groupId === wait.groupId) ?? null;
+  const event: ScheduleEvent = {
+    eventId: deps.newId(),
+    userId: m.userId,
+    title: `${wp?.name ?? wait.groupName}のシフト`,
+    kind: "shift",
+    status: "confirmed",
+    date: found.date,
+    startTime: found.startTime,
+    endTime: found.endTime,
+    endDate: found.endDate,
+    vagueTime: null,
+    place: found.place,
+    workplaceId: wp?.workplaceId ?? null,
+    source: { type: "group", groupId: wait.groupId, messageId: m.messageId ?? null },
+  };
+  const id = await createPending(deps, m.userId, { type: "confirmSwap", event, requester: wait.requester });
+  return send(messages.m17SwapConfirm(wait.groupName, event, id));
+}
 
-  if (action === "reject") return deps.messenger.reply(input.replyToken, [messages.m20Retry()]);
+/** F-04：シフト表。バイト先が2つ以上なら先に選んでもらう（M-18） */
+async function handleShiftTable(
+  deps: Deps,
+  userId: string,
+  messageId: string,
+  replyToken: string | undefined,
+): Promise<void> {
+  const workplaces = await deps.users.listWorkplaces(userId);
+  const first = workplaces[0];
+  if (!first) {
+    // 名前が分からないので、先に設定してもらう
+    return replyOrPush(deps, replyToken, userId, [messages.m01Welcome(liffUri(deps, "/settings"))]);
+  }
+  if (workplaces.length >= 2) {
+    const shown = workplaces.slice(0, 12);
+    const id = await createPending(deps, userId, {
+      type: "chooseWorkplace",
+      messageId,
+      workplaceIds: shown.map((w) => w.workplaceId),
+    });
+    await logMessage(deps, { messageId, groupId: null, userId, pendingIds: [id] });
+    return replyOrPush(deps, replyToken, userId, [
+      messages.m18ChooseWorkplace(
+        shown.map((w) => w.name),
+        id,
+      ),
+    ]);
+  }
+  return readShiftTable(deps, userId, first, messageId, replyToken);
+}
 
-  const existing = await deps.events.listByUser(input.userId);
-  await deps.events.save(event);
-  const clashes = findClashes(event, existing);
-  const first = clashes[0];
-  if (first) return deps.messenger.reply(input.replyToken, [messages.m06Clash(event, first.with)]);
-  return deps.messenger.reply(input.replyToken, [messages.m04Saved(event)]);
+/** シフト表を読んで M-16 で確認する（本人の分だけ。ほかの人の分は保存しない） */
+export async function readShiftTable(
+  deps: Deps,
+  userId: string,
+  workplace: Workplace,
+  messageId: string,
+  replyToken: string | undefined,
+): Promise<void> {
+  const send = (...ms: Parameters<typeof replyOrPush>[3]) => replyOrPush(deps, replyToken, userId, ms);
+  let shifts;
+  try {
+    const file = await deps.messenger.getContent(messageId);
+    const result = await deps.ai.readShiftTable({
+      file,
+      nameOnShiftTable: workplace.nameOnShiftTable,
+      today: deps.now().date,
+    });
+    shifts = result.shifts;
+  } catch (e) {
+    console.error("シフト表を読めませんでした", e instanceof Error ? e.name : "unknown");
+    return send(messages.m11Error());
+  }
+  if (shifts.length === 0) {
+    return send(messages.m16NotFound(workplace.nameOnShiftTable, liffUri(deps, "/settings")));
+  }
+  const events: ScheduleEvent[] = shifts.map((s) => ({
+    eventId: deps.newId(),
+    userId,
+    title: `${workplace.name}のシフト`,
+    kind: "shift",
+    status: "confirmed",
+    date: s.date,
+    startTime: s.startTime,
+    endTime: s.endTime,
+    // 夜勤（22:00〜5:00）は次の日に終わる
+    endDate: s.endTime <= s.startTime ? addDays(s.date, 1) : null,
+    vagueTime: null,
+    place: null,
+    workplaceId: workplace.workplaceId,
+    source: { type: "shiftTable", groupId: null, messageId },
+  }));
+  const id = await createPending(deps, userId, { type: "confirmShifts", events });
+  await logMessage(deps, { messageId, groupId: null, userId, pendingIds: [id] });
+  return send(messages.m16Shifts(events, id));
+}
+
+/** F-01：友だち追加。あいさつと使い方（M-01）を送る */
+export async function handleFollow(
+  deps: Deps,
+  userId: string,
+  replyToken: string | undefined,
+): Promise<void> {
+  await ensureUser(deps, userId);
+  await replyOrPush(deps, replyToken, userId, [messages.m01Welcome(liffUri(deps, "/settings"))]);
+}
+
+/** F-17：ブロックされた。その人への通知と、その人のための収集・登録を止める */
+export async function handleUnfollow(deps: Deps, userId: string): Promise<void> {
+  const user = await deps.users.getUser(userId);
+  if (user) await deps.users.saveUser({ ...user, blocked: true });
 }
