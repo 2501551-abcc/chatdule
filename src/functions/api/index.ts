@@ -81,7 +81,7 @@ async function build(): Promise<ApiDeps> {
     deps: createDeps(env),
     verify: (idToken) => (channelId ? verifyIdToken(idToken, channelId) : Promise.resolve(null)),
     page: async () => {
-      html ??= (await readFile(new URL("./index.html", import.meta.url), "utf8")).replace(
+      html ??= (await readFile(new URL("./index.html", import.meta.url), "utf8")).replaceAll(
         "__LIFF_ID__",
         liffId,
       );
