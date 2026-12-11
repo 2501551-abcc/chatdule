@@ -110,6 +110,13 @@ export async function handlePostback(
       const after = await saveAndCheck(deps, { ...event, status: "confirmed" });
       return send(after.plain ? [messages.m04Saved(event), ...after.messages] : after.messages);
     }
+    case "undoGroupEvent": {
+      // M-28［取り消す］
+      const event = await deps.events.get(action.eventId);
+      if (choice !== 0 || !event || event.userId !== userId) return;
+      await deps.events.remove(event.eventId);
+      return send([messages.m28Undone(event)]);
+    }
     case "chooseJoin": {
       // M-26［予定1］［予定2］…［どれでもない］
       const eventId = action.eventIds[choice];

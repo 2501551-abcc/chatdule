@@ -44,6 +44,25 @@ describe("グループの予定の自動収集（F-03）", () => {
     expect(t.messenger.sent.filter((s) => s.to === G)).toHaveLength(0);
   });
 
+  it("かぶりがなければ、登録したことを1対1で知らせる（M-28）", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    const to = (u: string) => t.messenger.sent.filter((s) => s.to === u).map((s) => s.message);
+    expect(to("U1")[0]?.text).toContain("の話から、11/21(土) 11:00 天神で遊ぶを登録しました。");
+    expect(to("U1")[0]?.quickReply?.map((b) => b.label)).toContain("取り消す");
+    expect(to("U2")[0]?.text).toContain("仮の予定として入れています。参加しますか？");
+    expect(to("U2")[0]?.quickReply?.map((b) => b.label)).toEqual(["参加する", "参加しない"]);
+  });
+
+  it("M-28 の［取り消す］で予定を消し、［参加する］で仮の予定を確定する", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handlePostback({ userId: "U1", data: t.button("取り消す", "U1") }, t.deps);
+    expect(t.messenger.last()?.text).toContain("を取り消しました。");
+    await handlePostback({ userId: "U2", data: t.button("参加する", "U2") }, t.deps);
+    expect(t.events.all().map((e) => [e.userId, e.status])).toEqual([["U2", "confirmed"]]);
+  });
+
   it("メンバーでなくなった利用者には登録しない（F-13）", async () => {
     const t = await setup({ 土曜11時に天神ね: decided });
     t.messenger.members.delete(`${G}#U2`);

@@ -308,6 +308,40 @@ export const messages = {
       },
       "シフト交代の確認",
     ),
+  /**
+   * M-28 グループの話から予定を登録したお知らせ（仕様書にない。2026/12/11 リーダー確認済み）。
+   * 確定の予定は［取り消す］、仮の予定は［参加する］［参加しない］。かぶりの通知が出るときは送らない。
+   */
+  m28GroupSaved: (
+    groupName: string,
+    e: Saved & Pick<ScheduleEvent, "status" | "place">,
+    pendingId: string,
+    listUri: string | null,
+  ): OutgoingMessage => {
+    const tentative = e.status === "tentative";
+    return withCard(
+      {
+        text: tentative
+          ? `${groupName}で${savedText(e)}が決まりました。仮の予定として入れています。参加しますか？`
+          : `${groupName}の話から、${savedText(e)}を登録しました。`,
+        quickReply: [
+          ...buttons(pendingId, tentative ? ["参加する", "参加しない"] : ["取り消す"]),
+          ...(listUri ? [{ label: "予定一覧を開く", uri: listUri }] : []),
+        ],
+      },
+      tentative ? `${groupName}の予定（仮）` : `${groupName}の予定を登録しました`,
+      [
+        e.title,
+        e.startTime && e.endTime && !(e.endDate && e.endDate !== e.date)
+          ? `${formatJp(e.date)} ${e.startTime}〜${e.endTime}`
+          : whenText(e),
+        ...(e.place ? [`場所：${e.place}`] : []),
+        ...(tentative ? ["参加するか、グループで返事しても大丈夫です"] : []),
+      ],
+    );
+  },
+  /** M-28 の［取り消す］を押したとき */
+  m28Undone: (e: Saved): OutgoingMessage => ({ text: `${savedText(e)}を取り消しました。` }),
   /** M-18 バイト先の選択 */
   m18ChooseWorkplace: (names: string[], pendingId: string): OutgoingMessage =>
     withCard(
