@@ -350,8 +350,10 @@ export const messages = {
           ...(listUri ? [{ label: "予定一覧を開く", uri: listUri }] : []),
         ],
       },
-      tentative ? `${groupName}の予定（仮）` : `${groupName}の予定を登録しました`,
+      // グループ名は長いことがある（名前のないグループはメンバーの名前が並ぶ）ので、見出しには入れない
+      tentative ? "グループの予定（仮）" : "グループの予定を登録しました",
       [
+        `${groupName.length > 20 ? `${groupName.slice(0, 20)}…` : groupName}から`,
         e.title,
         e.startTime && e.endTime && !(e.endDate && e.endDate !== e.date)
           ? `${formatJp(e.date)} ${e.startTime}〜${e.endTime}`

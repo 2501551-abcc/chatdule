@@ -23,6 +23,8 @@ const KIND_PALE_TEXT = { shift: "#1E40AF", play: "#92400E", other: "#5B21B6" } a
 const DAY = 24 * 60;
 /** 時間割の高さ（px） */
 const HEIGHT = 190;
+/** 予定の帯の中の文字（予定名と時刻の2行）の高さ（px） */
+const TEXT_PX = 30;
 /** 横の位置（%）：時刻の列・左の列・区切りの線・右の列 */
 const X = { labelW: 15, leftStart: 16, laneW: 40.5, divider: 57.2, rightStart: 58.5 } as const;
 
@@ -176,11 +178,24 @@ export function clashCard(input: ClashCardInput): FlexContainer {
     );
   }
 
-  // 予定の帯
+  // 予定の帯。帯のふち（赤い線）が文字にかからないように、文字を線の下にずらす。
+  // ずらす場所がない（予定が短い）ときは、その予定の上には線を引かない。
+  const edges = input.band ? [input.band.from, input.band.to].map((m) => (pct(m) / 100) * HEIGHT) : [];
+  const textZones: { left: boolean; from: number; to: number }[] = [];
   const block = (e: ScheduleEvent, p: Placed | null, left: boolean) => {
     const top = p ? pct(p.start) : 0;
     // 終わり未定は、時間割のいちばん下まで伸ばす
     const bottom = p && !p.openEnd ? pct(p.end) : 100;
+    const height = Math.max(bottom - top, 22);
+    const topPx = (top / 100) * HEIGHT;
+    const heightPx = (height / 100) * HEIGHT;
+    const hits = edges.filter((y) => y > topPx && y < topPx + TEXT_PX);
+    let pad = 0;
+    if (hits.length > 0) {
+      const below = Math.max(...hits) - topPx + 3;
+      if (below + TEXT_PX <= heightPx) pad = below;
+    }
+    textZones.push({ left, from: topPx + pad, to: topPx + pad + TEXT_PX });
     const pale = !p || p.pale;
     const color = pale ? KIND_PALE[e.kind] : KIND_COLOR[e.kind];
     const text = pale ? KIND_PALE_TEXT[e.kind] : "#FFFFFF";
@@ -189,10 +204,11 @@ export function clashCard(input: ClashCardInput): FlexContainer {
         offsetTop: pctStr(top),
         offsetStart: pctStr(left ? X.leftStart : X.rightStart),
         width: pctStr(X.laneW),
-        height: pctStr(Math.max(bottom - top, 22)),
+        height: pctStr(height),
         backgroundColor: color,
         cornerRadius: "6px",
         paddingAll: "4px",
+        ...(pad > 0 ? { paddingTop: `${Math.round(pad + 4)}px` } : {}),
       },
       [
         { type: "text", text: e.title, size: "xxs", weight: "bold", color: text },
@@ -203,14 +219,17 @@ export function clashCard(input: ClashCardInput): FlexContainer {
   contents.push(block(input.newEvent, placed[0] ?? null, true));
   input.existing.forEach((e, i) => contents.push(block(e, placed[i + 1] ?? null, false)));
 
-  // 帯のふち（予定の上に引く）
-  if (input.band) {
-    for (const m of [input.band.from, input.band.to]) {
+  // 帯のふち（予定の上に引く）。左右のレーンごとに引き、文字がある所はよける
+  for (const y of edges) {
+    for (const left of [true, false]) {
+      if (textZones.some((z) => z.left === left && y >= z.from - 2 && y <= z.to)) continue;
+      const start = left ? X.leftStart : X.divider;
+      const end = left ? X.divider : 100;
       contents.push(
         abs({
-          offsetTop: pctStr(pct(m)),
-          offsetStart: pctStr(X.leftStart),
-          width: pctStr(100 - X.leftStart),
+          offsetTop: pctStr((y / HEIGHT) * 100),
+          offsetStart: pctStr(start),
+          width: pctStr(end - start),
           height: "2px",
           backgroundColor: tone.line,
         }),
