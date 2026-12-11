@@ -9,6 +9,7 @@ import {
   type Workplace,
 } from "../shared/index.js";
 import { findFreeTime } from "./free-time.js";
+import { groupsOf } from "./group-free.js";
 import { messages } from "./messages.js";
 import type { Deps } from "./ports.js";
 import { hasScheduleWords } from "./prefilter.js";
@@ -89,6 +90,19 @@ export async function handleDirectMessage(m: DirectMessage, deps: Deps): Promise
     return send(messages.m02Usage(events && settings ? { events, settings } : null));
   }
   if (m.type === "text" && m.text === "予定") return send(messages.m13List(liffUri(deps, "/events")));
+  // F-20：みんなの空き時間。グループを選ぶボタン（M-15）
+  if (m.type === "text" && m.text === "みんなの空き時間") {
+    const groups = (await groupsOf(deps, userId)).slice(0, 12);
+    return send(
+      messages.m15ChooseGroup(
+        groups.flatMap((g) => {
+          const uri = liffUri(deps, `/group-free?groupId=${encodeURIComponent(g.groupId)}`);
+          return uri ? [{ name: g.name, uri }] : [];
+        }),
+        groups.length,
+      ),
+    );
+  }
 
   // 1-2．「明日の予定」のように予定を聞かれたら、登録している予定を答える（M-27）
   const question = m.type === "text" && m.text ? parseScheduleQuestion(m.text, deps.now().date) : null;

@@ -3,6 +3,7 @@ import { createDeps } from "../../adapters/index.js";
 import { loadEnvWithSecrets } from "../../adapters/secrets.js";
 import { handleDirectMessage, handleFollow, handleUnfollow } from "../../core/direct.js";
 import {
+  handleGroupEdit,
   handleGroupText,
   handleJoin,
   handleLeave,
@@ -41,6 +42,14 @@ export async function processLineEvent(e: LineEvent, deps: Deps): Promise<void> 
     case "unsend":
       if (e.unsend) await handleUnsend(deps, e.unsend.messageId);
       return;
+    case "messageEdited": {
+      // F-21：グループの発言の編集だけを扱う
+      const m = e.message;
+      if (groupId && m?.type === "text" && m.text) {
+        await handleGroupEdit({ groupId, userId, messageId: m.id, text: m.text }, deps);
+      }
+      return;
+    }
     case "postback":
       // ボタンは1対1のトークにだけ出す
       if (userId && e.postback && source.type === "user") {

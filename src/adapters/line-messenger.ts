@@ -82,5 +82,15 @@ export function createLineMessenger(accessToken: string, fetchFn: typeof fetch =
         ? body.groupName
         : "グループ";
     },
+    async getGroupMemberCount(groupId) {
+      const res = await fetchFn(`${API}/group/${encodeURIComponent(groupId)}/members/count`, {
+        headers: auth,
+      });
+      if (!res.ok) return null;
+      const body: unknown = await res.json();
+      return typeof body === "object" && body !== null && "count" in body && typeof body.count === "number"
+        ? body.count
+        : null;
+    },
   };
 }

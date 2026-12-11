@@ -4,6 +4,7 @@
 import { z } from "zod";
 import { dateString, eventInput, workplaceInput, type ScheduleEvent } from "../shared/index.js";
 import { ensureUser } from "./direct.js";
+import { groupFreeRanges, groupFreeTime, groupsOf } from "./group-free.js";
 import type { Deps } from "./ports.js";
 import { loadEvents, readPending, saveAndCheck } from "./schedule.js";
 
@@ -126,6 +127,17 @@ export async function handleApi(req: ApiRequest, deps: Deps): Promise<ApiRespons
       }
       return ok(await saveWithNotice(deps, { ...before, status: "confirmed" }));
     }
+    case "GET /groups": {
+      // F-20：みんなの空き時間で選べるグループ
+      return ok({ groups: await groupsOf(deps, userId) });
+    }
+    case "GET /groups/:id/free": {
+      // F-20：選んだグループの、Bot を使っている全員が空いている時間（予定の中身は返さない）
+      const range = z.enum(groupFreeRanges).safeParse(req.query?.range ?? "これから1週間");
+      if (!range.success) return badRequest("期間が正しくありません");
+      const result = await groupFreeTime(deps, userId, id, range.data);
+      return result ? ok(result) : notFound;
+    }
     case "GET /drafts/:id": {
       const p = await readPending(deps, id, false);
       if (!p || p.userId !== userId || p.action.type !== "showDrafts") return notFound;
@@ -134,20 +146,6 @@ export async function handleApi(req: ApiRequest, deps: Deps): Promise<ApiRespons
     default:
       return notFound;
   }
-}
-
-/** 自分がメンバーとして覚えられている、Bot がいるグループ */
-async function groupsOf(deps: Deps, userId: string): Promise<{ groupId: string; name: string }[]> {
-  const workplaces = await deps.users.listWorkplaces(userId);
-  const ids = new Set<string>(await deps.users.listUserGroups(userId));
-  for (const w of workplaces) if (w.groupId) ids.add(w.groupId);
-  for (const e of await deps.events.listByUser(userId)) if (e.source.groupId) ids.add(e.source.groupId);
-  const out: { groupId: string; name: string }[] = [];
-  for (const gid of ids) {
-    const g = await deps.users.getGroup(gid);
-    if (g && g.active && g.userIds.includes(userId)) out.push({ groupId: g.groupId, name: g.name });
-  }
-  return out;
 }
 
 /** 保存してかぶりを判定し、知らせることがあれば1対1のトークに送る（画面にも返す） */

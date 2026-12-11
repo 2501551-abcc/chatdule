@@ -101,6 +101,8 @@ export interface Messenger {
   isGroupMember(groupId: string, userId: string): Promise<boolean>;
   /** グループの名前 */
   getGroupName(groupId: string): Promise<string>;
+  /** グループの人数（F-20。分からなければ null） */
+  getGroupMemberCount(groupId: string): Promise<number | null>;
 }
 
 export interface Deps {

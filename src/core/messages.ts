@@ -256,6 +256,27 @@ export const messages = {
       : "登録されている予定は、こちらから確認・修正できます。（予定一覧の画面は準備中です）",
     quickReply: listUri ? [{ label: "予定一覧を開く", uri: listUri }] : undefined,
   }),
+  /**
+   * M-15 みんなの空き時間のグループ選択（F-20。v1.12）。
+   * groupCount は Bot がいるグループの数（画面がまだなくてボタンが出せないときと区別する）
+   */
+  m15ChooseGroup: (groups: { name: string; uri: string }[], groupCount: number): OutgoingMessage => {
+    if (groupCount === 0) {
+      return { text: "Botを追加したグループがまだありません。グループにこのアカウントを追加してください。" };
+    }
+    if (groups.length === 0) return { text: "みんなの空き時間の画面は準備中です。" };
+    return withCard(
+      {
+        text: "どのグループのみんなの空き時間を出しますか？",
+        quickReply: groups.map((g) => ({ label: g.name.slice(0, 20), uri: g.uri })),
+      },
+      "みんなの空き時間",
+      [
+        "どのグループのみんなの空き時間を出しますか？",
+        "予定の中身は出さず、全員が空いている時間だけを出します。",
+      ],
+    );
+  },
   /** M-14 仮の予定のかぶり */
   m14Tentative: (
     groupName: string,

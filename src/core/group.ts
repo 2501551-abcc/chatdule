@@ -45,7 +45,7 @@ export async function ensureGroup(deps: Deps, groupId: string): Promise<GroupInf
 }
 
 /** Bot を使っていて（ブロックしていない）、今もグループのメンバーの人だけ（F-13） */
-async function membersUsingBot(deps: Deps, group: GroupInfo): Promise<string[]> {
+export async function membersUsingBot(deps: Deps, group: GroupInfo): Promise<string[]> {
   const ok: string[] = [];
   for (const userId of group.userIds) {
     const user = await deps.users.getUser(userId);
@@ -441,6 +441,50 @@ async function updateTarget(deps: Deps, group: GroupInfo, result: AiReadResult):
     const after = await saveAndCheck(deps, updated, { groupName: group.name });
     // 変更でかぶりがなくなった場合は知らせない（かぶったときだけ知らせる）
     if (!after.plain || after.messages.length > 0) await pushTo(deps, e.userId, after.messages);
+  }
+}
+
+/**
+ * F-21：グループの発言が編集された。編集後の内容で読み直して、その発言から登録した予定を直す。
+ * その発言から登録した予定がなければ、新しい発言として読む。読み直して予定でなくなったら削除する。
+ */
+export async function handleGroupEdit(m: GroupMessage, deps: Deps): Promise<void> {
+  const group = await deps.users.getGroup(m.groupId);
+  const copies = group && m.messageId ? await copiesOf(deps, group, m.messageId) : [];
+  if (!group || copies.length === 0) return handleGroupText(m, deps);
+
+  const removeAll = async () => {
+    for (const e of copies) await deps.events.remove(e.eventId);
+  };
+  if (!hasScheduleWords(m.text)) return removeAll();
+  let result: AiReadResult;
+  try {
+    result = await deps.ai.readMessage({
+      text: m.text,
+      today: deps.now().date,
+      upcomingEvents: await groupContext(deps, group),
+    });
+  } catch (e) {
+    console.error("編集された発言を読めませんでした", e instanceof Error ? e.name : "unknown");
+    return;
+  }
+  const found = result.intent === "planDecided" ? result.events.find((e) => e.date) : undefined;
+  if (!found?.date) return removeAll();
+  for (const e of copies) {
+    const updated: ScheduleEvent = {
+      ...e,
+      // バイト先のシフトは「〇〇のシフト」のまま
+      title: e.workplaceId ? e.title : found.title,
+      date: found.date,
+      startTime: found.startTime,
+      endTime: found.endTime,
+      endDate: found.endDate,
+      vagueTime: found.startTime ? null : found.vagueTime,
+      place: found.place,
+    };
+    const after = await saveAndCheck(deps, updated, { groupName: group.name });
+    // 直した結果かぶるときだけ知らせる（変更と同じ）
+    if (!after.plain) await pushTo(deps, e.userId, after.messages);
   }
 }
 

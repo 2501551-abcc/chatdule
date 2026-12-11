@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { AiReadResult } from "../shared/index.js";
 import { createTestDeps, readResult } from "../adapters/test-deps.js";
-import { handleGroupText, handleJoin, handleMemberLeft } from "./group.js";
+import { handleGroupEdit, handleGroupText, handleJoin, handleMemberLeft } from "./group.js";
 import { handlePostback } from "./postback.js";
 import { makeEvent } from "./test-helpers.js";
 
@@ -327,5 +327,36 @@ describe("グループの出入り", () => {
     await handleMemberLeft(t.deps, G, ["U2"]);
     expect(t.events.all().map((e) => e.userId)).toEqual(["U1"]);
     expect((await t.users.getGroup(G))?.userIds).toEqual(["U1"]);
+  });
+});
+
+describe("グループの発言の編集（F-21）", () => {
+  const edited = readResult("planDecided", [
+    { title: "天神で遊ぶ", date: "2026-11-21", startTime: "13:00", place: "天神" },
+  ]);
+
+  it("編集されたら読み直して、その発言から登録した予定（全員分）を直す", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided, 土曜13時に天神ね: edited });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupEdit(say("U1", "土曜13時に天神ね", "m1"), t.deps);
+    const all = t.events.all();
+    expect(all).toHaveLength(2);
+    expect(all.map((e) => [e.userId, e.startTime, e.status])).toEqual([
+      ["U1", "13:00", "confirmed"],
+      ["U2", "13:00", "tentative"],
+    ]);
+  });
+
+  it("読み直して予定でなくなったら、その発言から登録した予定を消す", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided, 土曜どうする: readResult("planProposed") });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupEdit(say("U1", "土曜どうする", "m1"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+  });
+
+  it("予定を登録していない発言が編集されたら、新しい発言として読む", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    await handleGroupEdit(say("U1", "土曜11時に天神ね", "m9"), t.deps);
+    expect(t.events.all()).toHaveLength(2);
   });
 });
