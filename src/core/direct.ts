@@ -133,7 +133,7 @@ export async function handleDirectMessage(m: DirectMessage, deps: Deps): Promise
   const found = result.intent === "none" ? undefined : result.events.find((e) => e.date);
   if (!found || !found.date) return send(messages.m07NotFound());
 
-  const event: ScheduleEvent = {
+  let event: ScheduleEvent = {
     eventId: deps.newId(),
     userId,
     title: found.title,
@@ -148,9 +148,46 @@ export async function handleDirectMessage(m: DirectMessage, deps: Deps): Promise
     workplaceId: null,
     source: { type: "direct", groupId: null, messageId: m.messageId ?? null },
   };
+  // シフトなら、どのバイト先のシフトかを決める（2026/12/11 リーダー確認済み）
+  if (event.kind === "shift") {
+    const workplaces = await deps.users.listWorkplaces(userId);
+    const named = workplaces.find((w) => m.text?.includes(w.name));
+    const only = workplaces.length === 1 ? workplaces[0] : undefined;
+    const wp = named ?? only;
+    if (wp) {
+      event = withWorkplace(event, wp);
+    } else if (workplaces.length >= 2) {
+      const shown = workplaces.slice(0, 11);
+      const pendingId = await createPending(deps, userId, {
+        type: "confirmShiftAt",
+        event,
+        workplaceIds: shown.map((w) => w.workplaceId),
+      });
+      await logMessage(deps, { messageId: m.messageId, groupId: null, userId, pendingIds: [pendingId] });
+      return send(
+        messages.m03ChooseShiftPlace(
+          event,
+          shown.map((w) => w.name),
+          pendingId,
+        ),
+      );
+    } else {
+      const pendingId = await createPending(deps, userId, { type: "confirmEvent", event });
+      await logMessage(deps, { messageId: m.messageId, groupId: null, userId, pendingIds: [pendingId] });
+      return send(
+        messages.m03Confirm(event, pendingId, "［設定］でバイト先を登録すると、店の名前で登録できます"),
+      );
+    }
+  }
+
   const pendingId = await createPending(deps, userId, { type: "confirmEvent", event });
   await logMessage(deps, { messageId: m.messageId, groupId: null, userId, pendingIds: [pendingId] });
   return send(messages.m03Confirm(event, pendingId));
+}
+
+/** シフトにバイト先をつける（名前は「〇〇のシフト」にする） */
+export function withWorkplace(event: ScheduleEvent, wp: Workplace): ScheduleEvent {
+  return { ...event, workplaceId: wp.workplaceId, title: `${wp.name}のシフト` };
 }
 
 /** F-24：交代の内容として読み取り、M-17 で確認する */

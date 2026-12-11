@@ -85,6 +85,7 @@ export const messages = {
   m03Confirm: (
     e: When & Pick<ScheduleEvent, "place" | "title" | "endTime">,
     pendingId: string,
+    hint?: string,
   ): OutgoingMessage =>
     withCard(
       {
@@ -99,8 +100,35 @@ export const messages = {
           ? `${formatJp(e.date)} ${spanText(e)}`
           : whenText(e),
         ...(e.place ? [`場所：${e.place}`] : []),
+        ...(hint ? [hint] : []),
       ],
     ),
+  /**
+   * M-03c どのバイト先のシフトか（仕様書にない。2026/12/11 リーダー確認済み）。
+   * ボタンは［{バイト先}で登録］…［バイト先なしで登録］［登録しない］。押すとそのまま登録する。
+   */
+  m03ChooseShiftPlace: (
+    e: When & Pick<ScheduleEvent, "endTime">,
+    names: string[],
+    pendingId: string,
+  ): OutgoingMessage => {
+    const when =
+      e.startTime && !(e.endDate && e.endDate !== e.date)
+        ? `${formatJp(e.date)} ${spanText(e)}`
+        : whenText(e);
+    return withCard(
+      {
+        text: `${when}のシフトは、どのバイト先ですか？`,
+        quickReply: buttons(pendingId, [
+          ...names.map((n) => `${n}で登録`),
+          "バイト先なしで登録",
+          "登録しない",
+        ]),
+      },
+      "どのバイト先のシフト？",
+      [when],
+    );
+  },
   /**
    * M-27 予定を聞かれたときの答え（「明日の予定」など。仕様書にない。2026/12/11 リーダー確認済み）。
    * days はその期間の日付と、その日の予定。
