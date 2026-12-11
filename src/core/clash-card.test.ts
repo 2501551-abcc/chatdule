@@ -94,3 +94,15 @@ describe("ボタンをカードの中に置く", () => {
     expect(card).toContain("参加しない");
   });
 });
+
+describe("予定の確認（M-03）のカード", () => {
+  it("予定の名前と、終わりの時刻まで出す", () => {
+    const m = messages.m03Confirm(
+      makeEvent({ title: "バイト", date: "2026-12-12", startTime: "18:00", endTime: "22:00" }),
+      "p",
+    );
+    const card = JSON.stringify(m.flex);
+    expect(card).toContain("バイト");
+    expect(card).toContain("12/12(土) 18:00〜22:00");
+  });
+});

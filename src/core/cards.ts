@@ -1,7 +1,7 @@
 // ボタンつきの確認カードと、空き時間のカード（Flex Message）。担当：E
 // quickReply のボタンは次に何か送ると消えて押せなくなるので、確認のボタンはカードの中に置く
 // （2026/12/11 リーダー確認済み。仕様書の M-03・M-16 などは文章とボタンだけ）。
-import { formatJp } from "../shared/index.js";
+import { formatJp, type ScheduleEvent } from "../shared/index.js";
 import type { FreeTimeResult } from "./free-time.js";
 import type { FlexContainer, MessageAction, OutgoingMessage } from "./ports.js";
 
@@ -135,5 +135,83 @@ export function freeTimeCard(label: string, result: FreeTimeResult, notes: strin
           : []),
       ],
     },
+  };
+}
+
+const KIND_COLOR = { shift: "#3B82F6", play: "#F59E0B", other: "#8B5CF6" } as const;
+
+/** 予定の時刻の短い書き方（「18:00〜22:00」「19:00〜」「夕方」「終日」） */
+function shortSpan(e: ScheduleEvent): string {
+  if (e.startTime)
+    return e.endTime ? `${e.startTime}〜${e.endTime === "00:00" ? "24:00" : e.endTime}` : `${e.startTime}〜`;
+  if (e.vagueTime)
+    return { morning: "朝", noon: "昼", afternoon: "午後", evening: "夕方", night: "夜" }[e.vagueTime];
+  return "終日";
+}
+
+/** M-27 予定を聞かれたときのカード。日ごとに、時刻・種類の色・予定名を並べる */
+export function scheduleCard(
+  label: string,
+  days: { date: string; events: ScheduleEvent[] }[],
+  buttons: MessageAction[],
+): FlexContainer {
+  const shown = days.filter((d) => d.events.length > 0 || days.length === 1);
+  const rows = shown.map((d) => ({
+    type: "box",
+    layout: "vertical",
+    spacing: "xs",
+    paddingTop: "6px",
+    paddingBottom: "6px",
+    contents: [
+      { type: "text", text: formatJp(d.date), size: "sm", weight: "bold", color: "#222222" },
+      ...(d.events.length === 0
+        ? [{ type: "text", text: "予定はありません", size: "sm", color: "#888888" }]
+        : d.events.map((e) => ({
+            type: "box",
+            layout: "horizontal",
+            spacing: "sm",
+            contents: [
+              {
+                type: "box",
+                layout: "vertical",
+                width: "4px",
+                backgroundColor: KIND_COLOR[e.kind],
+                cornerRadius: "2px",
+                contents: [],
+              },
+              { type: "text", text: shortSpan(e), size: "sm", color: "#555555", flex: 4 },
+              {
+                type: "text",
+                text: e.status === "tentative" ? `${e.title}（仮）` : e.title,
+                size: "sm",
+                weight: "bold",
+                color: "#222222",
+                flex: 6,
+                wrap: true,
+              },
+            ],
+          }))),
+    ],
+  }));
+  const body =
+    rows.length > 0
+      ? rows.flatMap((r, i) => (i === 0 ? [r] : [{ type: "separator", color: "#EEEEEE" }, r]))
+      : [{ type: "text", text: "予定はありません", size: "sm", color: "#888888" }];
+  const footer = flexFooter(buttons);
+  return {
+    type: "bubble",
+    size: "mega",
+    header: {
+      type: "box",
+      layout: "vertical",
+      backgroundColor: GREEN,
+      paddingAll: "14px",
+      contents: [
+        { type: "text", text: "登録している予定", size: "xs", color: "#FFFFFF" },
+        { type: "text", text: label, size: "lg", weight: "bold", color: "#FFFFFF", wrap: true },
+      ],
+    },
+    body: { type: "box", layout: "vertical", contents: body },
+    ...(footer ? { footer } : {}),
   };
 }
