@@ -1,22 +1,26 @@
 // 本物の LINE（Messaging API）。応答・プッシュメッセージを送り、画像やグループの情報を取りに行く。担当A
-// ボタン（quickReply）は、data があれば postback（押されたら ② 処理 Lambda に届く）、uri があれば画面を開く。
+// ボタン（quickReply）は、data があれば postback（押されたら ② 処理 Lambda に届く）、uri があれば画面を開く、
+// text があればその言葉を利用者の発言として送る。flex があればカード（Flex Message）で送る。
 // ログにトークンや本文を出さないこと（仕様書 6章）。
-import type { ContentFile, Messenger, OutgoingMessage } from "../core/ports.js";
+import type { ContentFile, MessageAction, Messenger, OutgoingMessage } from "../core/ports.js";
 
 const API = "https://api.line.me/v2/bot";
 const DATA_API = "https://api-data.line.me/v2/bot";
 
+/** ボタンを LINE のアクションの形にする */
+export function toLineAction(q: MessageAction): Record<string, unknown> {
+  if ("uri" in q) return { type: "uri", label: q.label, uri: q.uri };
+  if ("text" in q) return { type: "message", label: q.label, text: q.text };
+  return { type: "postback", label: q.label, data: q.data, displayText: q.label };
+}
+
 export function toLineMessage(m: OutgoingMessage): Record<string, unknown> {
-  const message: Record<string, unknown> = { type: "text", text: m.text };
+  const message: Record<string, unknown> = m.flex
+    ? { type: "flex", altText: m.text.slice(0, 400), contents: m.flex }
+    : { type: "text", text: m.text };
   if (m.quickReply && m.quickReply.length > 0) {
     message.quickReply = {
-      items: m.quickReply.slice(0, 13).map((q) => ({
-        type: "action",
-        action:
-          "uri" in q
-            ? { type: "uri", label: q.label, uri: q.uri }
-            : { type: "postback", label: q.label, data: q.data, displayText: q.label },
-      })),
+      items: m.quickReply.slice(0, 13).map((q) => ({ type: "action", action: toLineAction(q) })),
     };
   }
   return message;

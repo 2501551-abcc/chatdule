@@ -11,6 +11,23 @@ function recordingFetch(status = 200) {
 }
 
 describe("LINE へのメッセージ送信", () => {
+  it("flex があればカード（Flex Message）で送り、text は通知の文（altText）になる。text のボタンは message にする", async () => {
+    const { fn, calls } = recordingFetch();
+    const messenger = createLineMessenger("token", fn);
+    const flex = { type: "carousel" as const, contents: [] };
+    await messenger.push("U1", [
+      { text: "使い方", flex, quickReply: [{ label: "使い方を見る", text: "使い方" }] },
+    ]);
+    expect(JSON.parse(String(calls[0]?.init.body)).messages[0]).toEqual({
+      type: "flex",
+      altText: "使い方",
+      contents: flex,
+      quickReply: {
+        items: [{ type: "action", action: { type: "message", label: "使い方を見る", text: "使い方" } }],
+      },
+    });
+  });
+
   it("応答メッセージは reply に送り、ボタンは postback にする", async () => {
     const { fn, calls } = recordingFetch();
     const messenger = createLineMessenger("token", fn);

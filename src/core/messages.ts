@@ -4,6 +4,7 @@
 import { formatJp, weekdayJp, type ScheduleEvent } from "../shared/index.js";
 import type { FreeTimeResult } from "./free-time.js";
 import type { OutgoingMessage } from "./ports.js";
+import { usageCarousel, type UsageLinks } from "./usage-card.js";
 
 const VAGUE_JP = { morning: "朝", noon: "昼", afternoon: "午後", evening: "夕方", night: "夜" } as const;
 
@@ -43,14 +44,19 @@ export const messages = {
     text:
       "友だち追加ありがとうございます！バイトや友だちのグループにこのアカウントを追加すると、" +
       "シフトや予定を自動で集めて、かぶったときにお知らせします。最初に、シフト表での自分の名前を設定してください。",
-    quickReply: settingsUri ? [{ label: "設定する", uri: settingsUri }] : undefined,
+    // ［使い方を見る］は「使い方」と発言したことになり、M-02 のカードが返る
+    quickReply: [
+      ...(settingsUri ? [{ label: "設定する", uri: settingsUri }] : []),
+      { label: "使い方を見る", text: "使い方" },
+    ],
   }),
-  /** M-02 使い方 */
-  m02Usage: (): OutgoingMessage => ({
+  /** M-02 使い方。カード（横にスライド）で一通りの使い方を見せる。text は通知に出る短い文 */
+  m02Usage: (links: UsageLinks | null): OutgoingMessage => ({
     text:
       "【使い方】①バイトや友だちのグループにこのアカウントを追加する　" +
       "②追加できないトークの予定やシフト表の画像は、ここに転送する　" +
       "③「来週空いてる時間は？」と聞くと、空き時間をお答えします",
+    flex: usageCarousel(links),
   }),
   /** M-03 予定の確認 */
   m03Confirm: (e: When & Pick<ScheduleEvent, "place">, pendingId: string): OutgoingMessage => ({

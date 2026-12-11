@@ -81,8 +81,19 @@ describe("1対1トーク", () => {
     const t = createTestDeps();
     await handleDirectMessage(text("使い方"), t.deps);
     expect(t.messenger.last()?.text).toContain("【使い方】");
+    // カード（横にスライド）6枚で、一通りの使い方を見せる
+    const flex = t.messenger.last()?.flex as { type: string; contents: unknown[] } | undefined;
+    expect(flex?.type).toBe("carousel");
+    expect(flex?.contents).toHaveLength(6);
     await handleDirectMessage(text("予定"), t.deps);
     expect(t.messenger.last()?.text).toContain("確認・修正できます");
+  });
+
+  it("友だち追加の案内（M-01）に［使い方を見る］ボタンがあり、押すと「使い方」と発言したことになる", async () => {
+    const { handleFollow } = await import("./direct.js");
+    const t = createTestDeps();
+    await handleFollow(t.deps, "U1", "r");
+    expect(t.messenger.last()?.quickReply).toContainEqual({ label: "使い方を見る", text: "使い方" });
   });
 
   it("［いいえ］なら登録しない（M-20）", async () => {

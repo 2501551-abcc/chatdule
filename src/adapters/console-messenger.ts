@@ -14,6 +14,7 @@ export function createConsoleMessenger(print: (line: string) => void = console.l
     for (const m of ms) {
       sent.push({ to, kind, message: m });
       print(`\n🤖 Bot（${kind === "reply" ? "応答" : "プッシュ"} → ${to}）\n${m.text}`);
+      if (m.flex) print("（カードの形で表示されます）");
       if (m.quickReply) print(m.quickReply.map((q) => `［${q.label}］`).join(" "));
     }
   };

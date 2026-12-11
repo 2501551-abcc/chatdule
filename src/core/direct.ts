@@ -82,7 +82,11 @@ export async function handleDirectMessage(m: DirectMessage, deps: Deps): Promise
   }
 
   // 1．決まった言葉
-  if (m.type === "text" && m.text === "使い方") return send(messages.m02Usage());
+  if (m.type === "text" && m.text === "使い方") {
+    const events = liffUri(deps, "/events");
+    const settings = liffUri(deps, "/settings");
+    return send(messages.m02Usage(events && settings ? { events, settings } : null));
+  }
   if (m.type === "text" && m.text === "予定") return send(messages.m13List(liffUri(deps, "/events")));
 
   // 2．画像・PDF はシフト表として読む
