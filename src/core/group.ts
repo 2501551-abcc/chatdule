@@ -346,12 +346,14 @@ export async function handleGroupPostback(
     return;
   }
   const current = mine[0];
-  if (current?.status === "confirmed") return; // もう参加している
+  const listUri = liffUri(deps, "/events");
+  // もう確定している（言い出した人、または「参加します」の発言を先に処理した）ときも、押したことが分かるように知らせる
+  if (current?.status === "confirmed")
+    return pushTo(deps, user.userId, [messages.m31Joined(current, listUri, true)]);
   const event = current
     ? { ...current, status: "confirmed" as const }
     : inviteEvent(deps, invite, user.userId, "confirmed");
   const after = await saveAndCheck(deps, event, { groupName: group.name });
-  const listUri = liffUri(deps, "/events");
   if (after.merged) return pushTo(deps, user.userId, [messages.m04Already(event, listUri)]);
   await pushTo(
     deps,

@@ -84,11 +84,26 @@ describe("メンションでの参加確認（M-29）", () => {
     expect(t.statusOf("D")).toBe("confirmed");
   });
 
-  it("同じ人が2回［参加］を押しても、知らせは1回", async () => {
+  it("同じ人が2回［参加］を押しても、追加は1回。2回目は「もう予定に入っています」", async () => {
     const t = await setup();
     await handleGroupPostback(t.deps, { groupId: G, userId: "B", data: t.inviteData("参加") });
     await handleGroupPostback(t.deps, { groupId: G, userId: "B", data: t.inviteData("参加") });
     expect(t.pushedTo("B").filter((x) => x?.includes("追加しました"))).toHaveLength(1);
+    expect(t.pushedTo("B").at(-1)).toContain("は、もう予定に入っています。");
+  });
+
+  it("言い出した人が［参加］を押しても、押したことが分かるように知らせる", async () => {
+    const t = await setup();
+    await handleGroupPostback(t.deps, { groupId: G, userId: "A", data: t.inviteData("参加") });
+    expect(t.pushedTo("A").at(-1)).toContain("は、もう予定に入っています。");
+  });
+
+  it("ボタンで出た「参加します」の発言を先に処理しても、［参加］の知らせは届く", async () => {
+    const t = await setup();
+    await handleGroupText({ groupId: G, userId: "B", text: "参加します", messageId: "m2" }, t.deps);
+    await handleGroupPostback(t.deps, { groupId: G, userId: "B", data: t.inviteData("参加") });
+    expect(t.statusOf("B")).toBe("confirmed");
+    expect(t.pushedTo("B").at(-1)).toMatch(/予定に(追加しました|入っています)/);
   });
 
   it("Bot を友だち追加していない人が押しても、何もしない", async () => {

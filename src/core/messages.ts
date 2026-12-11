@@ -431,13 +431,15 @@ export const messages = {
       ],
     ),
   /** M-31 グループの［参加］を押した人へ */
-  m31Joined: (e: Saved, listUri: string | null): OutgoingMessage =>
+  m31Joined: (e: Saved, listUri: string | null, already = false): OutgoingMessage =>
     withCard(
       {
-        text: `${savedText(e)}を予定に追加しました。`,
+        text: already
+          ? `${savedText(e)}は、もう予定に入っています。`
+          : `${savedText(e)}を予定に追加しました。`,
         quickReply: listUri ? [{ label: "予定一覧を開く", uri: listUri }] : undefined,
       },
-      "予定を追加しました",
+      already ? "予定に入っています" : "予定を追加しました",
       [e.title, cardWhen(e)],
     ),
   /** M-18 バイト先の選択 */
