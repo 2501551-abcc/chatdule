@@ -248,6 +248,25 @@ export const swapWatch = z.object({
   acceptors: z.array(z.string()),
 });
 
+/** グループで提案された日時の候補1つ（日付と開始時刻だけ。発言の本文は含めない） */
+export const proposalCandidate = z.object({
+  date: dateString,
+  startTime: timeString.nullable(),
+});
+
+/**
+ * グループで出た日時の提案（提案から決まりまでの流れ：Issue #5）。
+ * 「おけ」などで決まったときに、この日時で登録する。有効な時間は一時保存の期限で決める。
+ */
+export const proposalWatch = z.object({
+  /** 提案した人（分からなければ null） */
+  proposerUserId: z.string().nullable(),
+  /** 提案の発言の ID（登録する予定の元の発言になる） */
+  messageId: z.string().nullable(),
+  /** 提案された日時。「15か16」のように複数のこともある */
+  candidates: z.array(proposalCandidate),
+});
+
 /** 交代の転送を頼んで待っている間（F-24：10分） */
 export const swapForwardWait = z.object({
   groupId: z.string(),
@@ -273,4 +292,6 @@ export type EventInput = z.infer<typeof eventInput>;
 export type WorkplaceInput = z.infer<typeof workplaceInput>;
 export type MessageLog = z.infer<typeof messageLog>;
 export type SwapWatch = z.infer<typeof swapWatch>;
+export type ProposalCandidate = z.infer<typeof proposalCandidate>;
+export type ProposalWatch = z.infer<typeof proposalWatch>;
 export type SwapForwardWait = z.infer<typeof swapForwardWait>;
