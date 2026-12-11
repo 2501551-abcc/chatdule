@@ -1,6 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
-import { createClaudeAi } from "./claude-ai.js";
+import { calendarFrom, createClaudeAi } from "./claude-ai.js";
 
 /** Claude API の代わり。messages.parse が返す parsed_output だけをまねる */
 function fakeClient(parsed: unknown, calls: unknown[] = []): Anthropic {
@@ -43,6 +43,26 @@ describe("本物の AI（Claude API）", () => {
       model: "claude-haiku-5-5",
       output_config: { format: { type: "json_schema" } },
     });
+  });
+
+  it("今日の曜日と、曜日つきの日付の表を AI に渡す（曜日の計算を AI にさせない）", async () => {
+    const calls: { messages: { content: string }[] }[] = [];
+    const ai = createClaudeAi(
+      "key",
+      fakeClient({ intent: "none", events: [], targetRef: null, freeTimeRange: null }, calls),
+    );
+    await ai.readMessage({ text: "土曜日18からバイト", today: "2026-12-11", upcomingEvents: [] });
+    const sent = JSON.parse(calls[0]?.messages[0]?.content ?? "{}");
+    expect(sent.today).toBe("2026-12-11(金)");
+    expect(sent.calendar).toContain("2026-12-12(土)");
+    expect(sent.calendar).toContain("2026-12-15(火)");
+  });
+
+  it("日付の表は今日から5週間分", () => {
+    const c = calendarFrom("2026-12-28");
+    expect(c).toHaveLength(35);
+    expect(c[0]).toBe("2026-12-28(月)");
+    expect(c[5]).toBe("2027-01-02(土)");
   });
 
   it("返事の形が違えば、項目の場所だけを出してエラーにする（中身は出さない）", async () => {
