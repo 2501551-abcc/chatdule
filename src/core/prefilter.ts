@@ -67,6 +67,15 @@ export function isSwapAccept(text: string): boolean {
 
 export type JoinReply = "join" | "decline" | null;
 
+/** 日時の提案に同意する言葉（Issue #5）。参加の言葉に加えて「それで」「いこう」「決まり」 */
+const AGREE = ["それで", "いこう", "決まり", "決定"];
+
+export function isAgreement(text: string): boolean {
+  return (
+    readJoinReply(text) === "join" || (readJoinReply(text) === null && AGREE.some((w) => text.includes(w)))
+  );
+}
+
 export function readJoinReply(text: string): JoinReply {
   if (DECLINE.some((w) => text.includes(w))) return "decline";
   if (JOIN.some((w) => text.includes(w))) return "join";

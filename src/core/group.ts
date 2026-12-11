@@ -9,12 +9,13 @@ import {
   groupInfo,
   groupInvite,
   messageLog,
-  openProposal,
+  proposalWatch,
   swapWatch,
   type AiContextEvent,
   type AiReadResult,
   type GroupInfo,
-  type OpenProposal,
+  type ProposalCandidate,
+  type ProposalWatch,
   type ScheduleEvent,
   type SwapWatch,
 } from "../shared/index.js";
@@ -22,7 +23,7 @@ import { z } from "zod";
 import { logMessage } from "./direct.js";
 import { messages } from "./messages.js";
 import type { Deps, OutgoingMessage } from "./ports.js";
-import { hasScheduleWords, isSwapAccept, readJoinReply } from "./prefilter.js";
+import { hasScheduleWords, isAgreement, isSwapAccept, readJoinReply } from "./prefilter.js";
 import { proposalLines } from "./proposal.js";
 import { readMessage } from "./read.js";
 import { createPending, liffUri, loadEvents, saveAndCheck } from "./schedule.js";
@@ -405,35 +406,37 @@ export async function handleGroupPostback(
 }
 
 /** F-23：提案の段階のお知らせ。同じ提案（同じ日時）には1回だけ。候補が複数なら1通にまとめる */
-const PROPOSAL_WAIT_MESSAGES = 5;
-
-/** 日時の提案を覚えておく（同意の返事を待つ。v1.17） */
+/** 日時の提案を覚えておく（同意の返事を待つ。Issue #5・v1.17）。新しい提案が来たら上書きする */
 async function rememberProposal(
   deps: Deps,
   group: GroupInfo,
   m: GroupMessage,
   result: AiReadResult,
 ): Promise<void> {
-  const events = result.events.filter((e) => e.date && e.kind !== "shift");
-  if (events.length === 0) return;
-  const value: OpenProposal = {
+  const candidates: ProposalCandidate[] = [];
+  for (const e of result.events) {
+    if (!e.date || e.kind === "shift") continue;
+    candidates.push({ title: e.title, kind: e.kind, date: e.date, startTime: e.startTime, place: e.place });
+  }
+  if (candidates.length === 0) return;
+  const value: ProposalWatch = {
+    proposerUserId: m.userId ?? null,
     messageId: m.messageId ?? null,
-    proposerLineId: m.userId ?? null,
-    events,
-    remaining: PROPOSAL_WAIT_MESSAGES,
+    candidates,
   };
-  await deps.temp.put(`openProposal#${group.groupId}`, value, 24 * 60 * 60);
+  await deps.temp.put(`proposal-watch#${group.groupId}`, value, deps.config.proposalWatchHours * 60 * 60);
 }
 
 /**
- * 提案の後の5件で、提案した人以外が同意（「おk」「いいよ」など）したら、予定が決まったとして登録する（v1.17）。
- * 提案した人と同意した人は確定、ほかの利用者は仮の予定（M-28）。その後の「OK」は参加の返事として扱う。
+ * 提案から一定の時間（12時間）の間に、提案した人以外が同意（「おけ」「いいよ」「それでいこう」など）したら、
+ * 予定が決まったとして登録する（Issue #5・v1.17）。提案した人と同意した人は確定、ほかの利用者は仮の予定（M-28）。
+ * 日時を含む発言は AI に渡す（ここでは決めない）。候補が2つ以上（「15か16」）なら登録しない。
  */
 async function agreeToProposal(deps: Deps, group: GroupInfo, m: GroupMessage): Promise<boolean> {
-  const key = `openProposal#${group.groupId}`;
+  const key = `proposal-watch#${group.groupId}`;
   const raw = await deps.temp.get(key);
   if (!raw) return false;
-  const parsed = openProposal.safeParse(raw);
+  const parsed = proposalWatch.safeParse(raw);
   if (!parsed.success) {
     await deps.temp.remove(key);
     return false;
@@ -441,21 +444,18 @@ async function agreeToProposal(deps: Deps, group: GroupInfo, m: GroupMessage): P
   const p = parsed.data;
   // 別の発言へのリプライは、この提案への返事ではない
   const aboutThis = !m.quotedMessageId || m.quotedMessageId === p.messageId;
-  const agreed =
-    aboutThis && m.userId !== undefined && m.userId !== p.proposerLineId && readJoinReply(m.text) === "join";
-  if (!agreed) {
-    if (p.remaining <= 1) await deps.temp.remove(key);
-    else await deps.temp.put(key, { ...p, remaining: p.remaining - 1 }, 24 * 60 * 60);
-    return false;
-  }
+  if (!aboutThis || !m.userId || m.userId === p.proposerUserId) return false;
+  if (hasScheduleWords(m.text) || !isAgreement(m.text)) return false;
   await deps.temp.remove(key);
-  const proposer = p.proposerLineId ? await deps.users.getUser(p.proposerLineId) : null;
+  const only = p.candidates.length === 1 ? p.candidates[0] : undefined;
+  if (!only) return false;
+  const proposer = p.proposerUserId ? await deps.users.getUser(p.proposerUserId) : null;
   const proposerId = proposer && !proposer.blocked ? proposer.userId : null;
-  const replier = m.userId ? await deps.users.getUser(m.userId) : null;
+  const replier = await deps.users.getUser(m.userId);
   const replierId = replier && !replier.blocked ? replier.userId : null;
   const result: AiReadResult = {
     intent: "planDecided",
-    events: p.events,
+    events: [{ ...only, endTime: null, endDate: null, vagueTime: null }],
     targetRef: null,
     freeTimeRange: null,
   };

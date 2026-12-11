@@ -244,12 +244,41 @@ describe("提案への同意で予定が決まる（v1.17）", () => {
     expect(status(t)).toEqual({ U1: "confirmed", U2: "tentative" });
   });
 
-  it("提案した本人の「OK」や、5件を過ぎてからの同意では決めない", async () => {
+  it("提案した本人の「OK」では決めない。12時間を過ぎた同意では決めない", async () => {
     const t = await setup({ "土曜18時からカラオケどう？": proposal });
     await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m1"), t.deps);
     await handleGroupText(say("U1", "OK?", "m2"), t.deps);
-    for (const n of [3, 4, 5, 6]) await handleGroupText(say("U2", "へー", `m${n}`), t.deps);
-    await handleGroupText(say("U2", "おk", "m7"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+    // 12時間で消えるように一時保存している（期限が過ぎると読めなくなる）
+    const ttl: number[] = [];
+    const put = t.deps.temp.put.bind(t.deps.temp);
+    t.deps.temp.put = async (key, value, sec) => {
+      if (key.startsWith("proposal-watch#")) ttl.push(sec);
+      return put(key, value, sec);
+    };
+    await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m3"), t.deps);
+    expect(ttl).toEqual([12 * 60 * 60]);
+    await t.temp.remove(`proposal-watch#${G}`);
+    await handleGroupText(say("U2", "おk", "m4"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+  });
+
+  it("雑談が続いても、時間内なら「それでいこう」で決まる", async () => {
+    const t = await setup({ "土曜18時からカラオケどう？": proposal });
+    await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m1"), t.deps);
+    for (const n of [2, 3, 4, 5, 6, 7]) await handleGroupText(say("U2", "へー", `m${n}`), t.deps);
+    await handleGroupText(say("U2", "それでいこう", "m8"), t.deps);
+    expect(status(t)).toEqual({ U1: "confirmed", U2: "confirmed" });
+  });
+
+  it("候補が2つ（「15か16」）の提案のあとの「おけ」では登録しない", async () => {
+    const two = readResult("planProposed", [
+      { title: "飲み会", date: "2026-11-15", startTime: null },
+      { title: "飲み会", date: "2026-11-16", startTime: null },
+    ]);
+    const t = await setup({ "15か16やね": two });
+    await handleGroupText(say("U1", "15か16やね", "m1"), t.deps);
+    await handleGroupText(say("U2", "おけ", "m2"), t.deps);
     expect(t.events.all()).toHaveLength(0);
   });
 });

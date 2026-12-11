@@ -15,6 +15,8 @@ export interface ScheduleConfig {
   /** 空き時間を数える1日の時間帯（0時からの分）。仕様書では未定。決まるまでは 8:00〜23:00 */
   freeDayStart: number;
   freeDayEnd: number;
+  /** 日時の提案に同意を待つ時間（時間。Issue #5・v1.17） */
+  proposalWatchHours: number;
   /** 交代の依頼の後に見る発言の数（F-05） */
   swapWatchCount: number;
   /** 交代の転送を待つ時間（秒。F-24） */
@@ -37,6 +39,7 @@ export const defaultConfig: ScheduleConfig = {
     night: { start: 18 * 60, end: 23 * 60 },
   },
   slotMinutes: 15,
+  proposalWatchHours: 12,
   freeDayStart: 8 * 60,
   freeDayEnd: 23 * 60,
   swapWatchCount: 5,
