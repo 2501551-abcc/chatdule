@@ -210,6 +210,16 @@ export const messages = {
       "日時が分かる発言（依頼の発言や、店長からの連絡など）を10分以内にここに転送してください。",
     quickReply: manualUri ? [{ label: "時間を自分で入れる", uri: manualUri }] : undefined,
   }),
+  /**
+   * M-25b 交代の転送に時刻がなかった（仕様書にない。2026/12/11 リーダー確認済み）。
+   * 日付は分かっているので、時刻だけ送ってもらう。
+   */
+  m25bSwapNeedTime: (date: string, manualUri: string | null): OutgoingMessage => ({
+    text:
+      `${formatJp(date)}のシフトの時刻が分かりませんでした。` +
+      "「18時〜22時」のように時刻を送るか、［時間を自分で入れる］から追加してください。",
+    quickReply: manualUri ? [{ label: "時間を自分で入れる", uri: manualUri }] : undefined,
+  }),
   /** M-26 参加する予定の選択 */
   m26ChooseJoin: (
     groupName: string,

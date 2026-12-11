@@ -5,6 +5,7 @@ import {
   swapForwardWait,
   type BotUser,
   type ScheduleEvent,
+  type SwapForwardWait,
   type Workplace,
 } from "../shared/index.js";
 import { findFreeTime } from "./free-time.js";
@@ -133,11 +134,7 @@ export async function handleDirectMessage(m: DirectMessage, deps: Deps): Promise
 }
 
 /** F-24：交代の内容として読み取り、M-17 で確認する */
-async function handleSwapForward(
-  deps: Deps,
-  m: DirectMessage,
-  wait: { groupId: string; groupName: string; requester: { userId: string; eventId: string } | null },
-): Promise<void> {
+async function handleSwapForward(deps: Deps, m: DirectMessage, wait: SwapForwardWait): Promise<void> {
   const send = (...ms: Parameters<typeof replyOrPush>[3]) => replyOrPush(deps, m.replyToken, m.userId, ms);
   let result;
   try {
@@ -146,8 +143,15 @@ async function handleSwapForward(
     console.error("AI の読み取りに失敗しました", e instanceof Error ? e.name : "unknown");
     return send(messages.m11Error());
   }
-  const found = result.events.find((e) => e.date && e.startTime);
-  if (!found || !found.date) return send(messages.m07NotFound());
+  // 時刻だけの発言（「18時〜22時」）なら、前に分かった日付と組み合わせる
+  const found = result.events.find((e) => e.startTime && (e.date ?? wait.date));
+  const date = found?.date ?? wait.date;
+  if (!found || !date) {
+    const dateOnly = result.events.find((e) => e.date)?.date ?? wait.date;
+    if (!dateOnly) return send(messages.m07NotFound());
+    await deps.temp.put(`swapwait#${m.userId}`, { ...wait, date: dateOnly }, deps.config.swapForwardSeconds);
+    return send(messages.m25bSwapNeedTime(dateOnly, liffUri(deps, "/events")));
+  }
   await deps.temp.remove(`swapwait#${m.userId}`);
   const workplaces = await deps.users.listWorkplaces(m.userId);
   const wp = workplaces.find((w) => w.groupId === wait.groupId) ?? null;
@@ -157,7 +161,7 @@ async function handleSwapForward(
     title: `${wp?.name ?? wait.groupName}のシフト`,
     kind: "shift",
     status: "confirmed",
-    date: found.date,
+    date,
     startTime: found.startTime,
     endTime: found.endTime,
     endDate: found.endDate,
