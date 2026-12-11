@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { findClashes } from "./clash.js";
 import { defaultConfig } from "./config.js";
+import { messages } from "./messages.js";
 import { makeEvent } from "./test-helpers.js";
 
 describe("findClashes（確実なかぶり）", () => {
@@ -47,11 +48,38 @@ describe("findClashes（確実なかぶり）", () => {
 });
 
 describe("findClashes（終わり未定）", () => {
-  it("前の予定の終わりが分からないときは、かぶりにも間が短いにもしない", () => {
+  it("前の予定の終わりが分からず、後の予定がその開始から3時間以上あとなら、かぶりにも間が短いにもしない", () => {
     const before = makeEvent({ eventId: "a", startTime: "11:00", endTime: null });
-    const after = makeEvent({ eventId: "b", startTime: "13:00", endTime: "15:00" });
+    const after = makeEvent({ eventId: "b", startTime: "14:00", endTime: "15:00" });
     expect(findClashes(after, [before])).toEqual([]);
     expect(findClashes(before, [after])).toEqual([]);
+  });
+  it("前の予定の終わりが分からず、後の予定がその開始から3時間未満なら、かぶるかも（v1.14）", () => {
+    const shift = makeEvent({
+      eventId: "s",
+      kind: "shift",
+      title: "バイト",
+      startTime: "21:00",
+      endTime: null,
+    });
+    const meet = makeEvent({ eventId: "m", title: "天神で待ち合わせ", startTime: "22:00", endTime: null });
+    expect(findClashes(shift, [meet]).map((c) => c.kind)).toEqual(["maybe"]);
+    expect(findClashes(meet, [shift]).map((c) => c.kind)).toEqual(["maybe"]);
+    const exact = makeEvent({ eventId: "e", title: "ご飯", startTime: "23:30", endTime: "23:59" });
+    expect(findClashes(exact, [shift]).map((c) => c.kind)).toEqual(["maybe"]);
+  });
+  it("終わり未定でかぶるかもしれないときは、どちらの終わりが未定かを書く", () => {
+    const shift = makeEvent({
+      eventId: "s",
+      kind: "shift",
+      title: "バイト",
+      startTime: "21:00",
+      endTime: null,
+    });
+    const meet = makeEvent({ eventId: "m", title: "天神で待ち合わせ", startTime: "22:00", endTime: null });
+    expect(JSON.stringify(messages.m22Maybe(shift, meet).flex)).toContain(
+      "「バイト」（21:00〜）の終わりが未定のため、22:00より前に終わるか分かりません",
+    );
   });
   it("終わり未定の予定の開始が相手の終了と同じならかぶらない", () => {
     const shift = makeEvent({ eventId: "s", kind: "shift", startTime: "10:00", endTime: "13:00" });

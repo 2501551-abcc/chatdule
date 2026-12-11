@@ -24,7 +24,7 @@ const DAY = 24 * 60;
 /** 時間割の高さ（px） */
 const HEIGHT = 190;
 /** 予定の帯の中の文字（予定名と時刻の2行）の高さ（px） */
-const TEXT_PX = 30;
+const TEXT_PX = 38;
 /** 横の位置（%）：時刻の列・左の列・区切りの線・右の列 */
 const X = { labelW: 15, leftStart: 16, laneW: 40.5, divider: 57.2, rightStart: 58.5 } as const;
 

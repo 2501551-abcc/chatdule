@@ -47,6 +47,13 @@ export function spanText(e: Span): string {
 
 /** 「かぶるかも」になった理由（時刻なし・あいまい・終わり未定）。分からなければ null */
 function maybeReason(a: ScheduleEvent, b: ScheduleEvent): string | null {
+  // 前の予定の終わりが未定で、後の予定がその後に始まるとき
+  if (a.date === b.date && a.startTime && b.startTime && a.startTime !== b.startTime) {
+    const [first, second] = a.startTime < b.startTime ? [a, b] : [b, a];
+    if (!first.endTime && second.startTime) {
+      return `「${first.title}」（${first.startTime}〜）の終わりが未定のため、${second.startTime}より前に終わるか分かりません`;
+    }
+  }
   for (const e of [b, a]) {
     if (!e.startTime && !e.vagueTime) return `「${e.title}」の時刻が分からないため、かぶるか判断できません`;
     if (!e.startTime && e.vagueTime)
