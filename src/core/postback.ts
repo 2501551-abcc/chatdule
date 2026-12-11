@@ -89,15 +89,17 @@ export async function handlePostback(
       // M-19［外す］［外さない］
       if (choice !== 0) return;
       const shift = await deps.events.get(action.eventId);
-      if (shift && shift.userId === userId) await deps.events.remove(shift.eventId);
-      return;
+      if (!shift || shift.userId !== userId) return;
+      await deps.events.remove(shift.eventId);
+      return send([messages.m33Removed(shift, "シフトの交代が決まった", liffUri(deps, "/events"))]);
     }
     case "sameEvent": {
       // M-24［同じ］［別の予定］
       if (choice !== 0) return;
       const drop = await deps.events.get(action.dropEventId);
-      if (drop && drop.userId === userId) await deps.events.remove(drop.eventId);
-      return;
+      if (!drop || drop.userId !== userId) return;
+      await deps.events.remove(drop.eventId);
+      return send([messages.m33Removed(drop, "同じ予定なので1つにまとめた", liffUri(deps, "/events"))]);
     }
     case "joinTentative": {
       // M-14［参加する］［参加しない］
@@ -105,7 +107,7 @@ export async function handlePostback(
       if (!event || event.userId !== userId) return;
       if (choice !== 0) {
         await deps.events.remove(event.eventId);
-        return send([messages.m05Cancelled()]);
+        return send([messages.m33Removed(event, "［参加しない］を押した", liffUri(deps, "/events"))]);
       }
       const after = await saveAndCheck(deps, { ...event, status: "confirmed" });
       return send(after.plain ? [messages.m04Saved(event), ...after.messages] : after.messages);

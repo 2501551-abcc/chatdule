@@ -69,13 +69,13 @@ describe("メンションでの参加確認（M-29）", () => {
     expect(t.pushedTo("D")[0]).toContain("の招待が来ています。参加しますか？");
   });
 
-  it("［参加］で確定して1対1で知らせ、［不参加］で消す（知らせない）。押さない人は仮の予定のまま", async () => {
+  it("［参加］で確定して1対1で知らせ、［不参加］で消して知らせる。押さない人は仮の予定のまま", async () => {
     const t = await setup();
     await handleGroupPostback(t.deps, { groupId: G, userId: "B", data: t.inviteData("参加") });
     await handleGroupPostback(t.deps, { groupId: G, userId: "C", data: t.inviteData("不参加") });
     expect([t.statusOf("B"), t.statusOf("C"), t.statusOf("D")]).toEqual(["confirmed", "なし", "tentative"]);
     expect(t.pushedTo("B").at(-1)).toContain("を予定に追加しました。");
-    expect(t.pushedTo("C")).toHaveLength(1); // 最初の招待だけ
+    expect(t.pushedTo("C").at(-1)).toContain("［不参加］を押したので、");
   });
 
   it("招待（M-30）の［参加する］でも確定できる", async () => {

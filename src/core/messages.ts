@@ -442,6 +442,33 @@ export const messages = {
       already ? "予定に入っています" : "予定を追加しました",
       [e.title, cardWhen(e)],
     ),
+  /** M-32 予定を変更したお知らせ（v1.15）。reason は「〇〇で予定が変わった」など */
+  m32Changed: (
+    before: Saved & Pick<ScheduleEvent, "place">,
+    after: Saved & Pick<ScheduleEvent, "place">,
+    reason: string,
+    listUri: string | null,
+  ): OutgoingMessage => {
+    const show = (e: Saved & Pick<ScheduleEvent, "place">) => `${cardWhen(e)}${e.place ? ` ${e.place}` : ""}`;
+    return withCard(
+      {
+        text: `${reason}ので、${after.title}を「${show(before)}」から「${show(after)}」に変更しました。`,
+        quickReply: listUri ? [{ label: "予定一覧を開く", uri: listUri }] : undefined,
+      },
+      "予定を変更しました",
+      [after.title, `変更前：${show(before)}`, `変更後：${show(after)}`, `理由：${reason}`],
+    );
+  },
+  /** M-33 予定を外したお知らせ（v1.15） */
+  m33Removed: (e: Saved, reason: string, listUri: string | null): OutgoingMessage =>
+    withCard(
+      {
+        text: `${reason}ので、${savedText(e)}を予定から外しました。`,
+        quickReply: listUri ? [{ label: "予定一覧を開く", uri: listUri }] : undefined,
+      },
+      "予定を外しました",
+      [e.title, cardWhen(e), `理由：${reason}`],
+    ),
   /** M-18 バイト先の選択 */
   m18ChooseWorkplace: (names: string[], pendingId: string): OutgoingMessage =>
     withCard(

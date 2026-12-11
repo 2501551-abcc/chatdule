@@ -73,6 +73,36 @@ export async function membersUsingBot(deps: Deps, group: GroupInfo): Promise<str
   return ok;
 }
 
+/** 予定を消して、本人に何をしたかを知らせる（v1.15） */
+async function removeWithNotice(deps: Deps, e: ScheduleEvent, reason: string): Promise<void> {
+  await deps.events.remove(e.eventId);
+  await pushTo(deps, e.userId, [messages.m33Removed(e, reason, liffUri(deps, "/events"))]);
+}
+
+/** 直した予定を保存して、本人に何をしたか（と、かぶり）を知らせる（v1.15） */
+async function updateWithNotice(
+  deps: Deps,
+  group: GroupInfo,
+  before: ScheduleEvent,
+  after: ScheduleEvent,
+  reason: string,
+): Promise<void> {
+  const same =
+    before.title === after.title &&
+    before.date === after.date &&
+    before.startTime === after.startTime &&
+    before.endTime === after.endTime &&
+    before.endDate === after.endDate &&
+    before.vagueTime === after.vagueTime &&
+    before.place === after.place;
+  if (same) return;
+  const checked = await saveAndCheck(deps, after, { groupName: group.name });
+  await pushTo(deps, after.userId, [
+    messages.m32Changed(before, after, reason, liffUri(deps, "/events")),
+    ...checked.messages,
+  ]);
+}
+
 /** プッシュで送る（ブロックした人には送らない） */
 async function pushTo(
   deps: Deps,
@@ -341,8 +371,8 @@ export async function handleGroupPostback(
   const mine = (await copiesOf(deps, group, invite.messageId)).filter((e) => e.userId === user.userId);
 
   if (choiceText !== "0") {
-    // 不参加：その人の分を消す（知らせない）
-    for (const e of mine) await deps.events.remove(e.eventId);
+    // 不参加：その人の分を消して知らせる
+    for (const e of mine) await removeWithNotice(deps, e, "［不参加］を押した");
     return;
   }
   const current = mine[0];
@@ -542,11 +572,15 @@ async function handleJoinReply(
     return true;
   }
   if (reply === "decline") {
-    await deps.events.remove(target.eventId);
+    await removeWithNotice(deps, target, `${group.name}で参加しないと返事した`);
     return true;
   }
   const after = await saveAndCheck(deps, { ...target, status: "confirmed" }, { groupName: group.name });
-  await pushTo(deps, userId, after.messages);
+  await pushTo(
+    deps,
+    userId,
+    after.plain ? [messages.m31Joined(target, liffUri(deps, "/events")), ...after.messages] : after.messages,
+  );
   return true;
 }
 
@@ -572,14 +606,14 @@ async function updateTarget(deps: Deps, group: GroupInfo, result: AiReadResult):
           vagueTime: (e.startTime ?? found.startTime) ? null : e.vagueTime,
           place: e.place ?? found.place,
         };
-    if (!isChange) {
-      // 書き足しは確認・通知をしない
-      await deps.events.save(updated);
-      continue;
-    }
-    const after = await saveAndCheck(deps, updated, { groupName: group.name });
-    // 変更でかぶりがなくなった場合は知らせない（かぶったときだけ知らせる）
-    if (!after.plain || after.messages.length > 0) await pushTo(deps, e.userId, after.messages);
+    // 何を変えたかを知らせる（v1.15。それまでは、かぶったときだけ知らせていた）
+    await updateWithNotice(
+      deps,
+      group,
+      e,
+      updated,
+      isChange ? `${group.name}で予定が変わった` : `${group.name}で場所や時刻が決まった`,
+    );
   }
 }
 
@@ -593,7 +627,8 @@ export async function handleGroupEdit(m: GroupMessage, deps: Deps): Promise<void
   if (!group || copies.length === 0) return handleGroupText(m, deps);
 
   const removeAll = async () => {
-    for (const e of copies) await deps.events.remove(e.eventId);
+    for (const e of copies)
+      await removeWithNotice(deps, e, `${group.name}の発言が編集されて、予定ではなくなった`);
   };
   if (!hasScheduleWords(m.text)) return removeAll();
   let result: AiReadResult;
@@ -621,16 +656,16 @@ export async function handleGroupEdit(m: GroupMessage, deps: Deps): Promise<void
       vagueTime: found.startTime ? null : found.vagueTime,
       place: found.place,
     };
-    const after = await saveAndCheck(deps, updated, { groupName: group.name });
-    // 直した結果かぶるときだけ知らせる（変更と同じ）
-    if (!after.plain) await pushTo(deps, e.userId, after.messages);
+    await updateWithNotice(deps, group, e, updated, `${group.name}の発言が編集された`);
   }
 }
 
 /** 中止（「中止で」）：そのグループから登録した予定を削除する */
 async function cancelTarget(deps: Deps, group: GroupInfo, result: AiReadResult): Promise<void> {
   if (!result.targetRef) return;
-  for (const e of await copiesOf(deps, group, result.targetRef)) await deps.events.remove(e.eventId);
+  for (const e of await copiesOf(deps, group, result.targetRef)) {
+    await removeWithNotice(deps, e, `${group.name}で中止になった`);
+  }
 }
 
 /** F-22：メンバーが退出したら、その人をグループの利用者から外し、仮の予定を削除する */
@@ -640,7 +675,9 @@ export async function handleMemberLeft(deps: Deps, groupId: string, userIds: str
   await deps.users.saveGroup({ ...group, userIds: group.userIds.filter((u) => !userIds.includes(u)) });
   for (const userId of userIds) {
     for (const e of await deps.events.listByUser(userId)) {
-      if (e.status === "tentative" && e.source.groupId === groupId) await deps.events.remove(e.eventId);
+      if (e.status === "tentative" && e.source.groupId === groupId) {
+        await removeWithNotice(deps, e, `${group.name}を抜けた`);
+      }
     }
   }
 }
@@ -662,6 +699,9 @@ export async function handleLeave(deps: Deps, groupId: string): Promise<void> {
 export async function handleUnsend(deps: Deps, messageId: string): Promise<void> {
   const log = messageLog.safeParse(await deps.temp.take(`msg#${messageId}`));
   if (!log.success) return;
-  for (const id of log.data.eventIds) await deps.events.remove(id);
+  for (const id of log.data.eventIds) {
+    const e = await deps.events.get(id);
+    if (e) await removeWithNotice(deps, e, "元の発言が送信取消された");
+  }
   for (const id of log.data.pendingIds) await deps.temp.remove(`pending#${id}`);
 }
