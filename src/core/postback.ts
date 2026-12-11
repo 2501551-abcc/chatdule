@@ -1,8 +1,8 @@
 // ボタン（postback）が押されたときの処理（仕様書 4-1）。data は「pendingId:何番目のボタンか」。
 import { messages } from "./messages.js";
 import type { Deps, OutgoingMessage } from "./ports.js";
-import { readShiftTable } from "./direct.js";
-import { createPending, readPending, replyOrPush, saveAndCheck } from "./schedule.js";
+import { readShiftTable, withWorkplace } from "./direct.js";
+import { createPending, liffUri, readPending, replyOrPush, saveAndCheck } from "./schedule.js";
 
 export async function handlePostback(
   input: { userId: string; data: string; replyToken?: string },
@@ -28,15 +28,34 @@ export async function handlePostback(
       // M-03［はい］［いいえ］
       if (choice !== 0) return send([messages.m20Retry()]);
       const after = await saveAndCheck(deps, action.event);
-      if (after.merged) return send([messages.m04Saved(action.event)]);
+      if (after.merged) return send([messages.m04Already(action.event, liffUri(deps, "/events"))]);
       return send(after.plain ? [messages.m04Saved(action.event), ...after.messages] : after.messages);
+    }
+    case "confirmShiftAt": {
+      // M-03c［{バイト先}で登録］…［バイト先なしで登録］［登録しない］
+      const ids = action.workplaceIds;
+      if (choice > ids.length) return send([messages.m05Cancelled()]);
+      let event = action.event;
+      if (choice < ids.length) {
+        const wp = (await deps.users.listWorkplaces(userId)).find((w) => w.workplaceId === ids[choice]);
+        if (wp) event = withWorkplace(event, wp);
+      }
+      const after = await saveAndCheck(deps, event);
+      if (after.merged) return send([messages.m04Already(event, liffUri(deps, "/events"))]);
+      return send(after.plain ? [messages.m04Saved(event), ...after.messages] : after.messages);
     }
     case "confirmShifts": {
       // M-16［登録する］［やめる］
       if (choice !== 0) return send([messages.m05Cancelled()]);
       const notes: OutgoingMessage[] = [];
-      for (const e of action.events) notes.push(...(await saveAndCheck(deps, e)).messages);
-      return send([messages.m04SavedMany(action.events), ...notes]);
+      const saved: typeof action.events = [];
+      const already: typeof action.events = [];
+      for (const e of action.events) {
+        const after = await saveAndCheck(deps, e);
+        (after.merged ? already : saved).push(e);
+        notes.push(...after.messages);
+      }
+      return send([messages.m04SavedMany(saved, already), ...notes]);
     }
     case "chooseWorkplace": {
       // M-18［バイト先1］［バイト先2］…
@@ -49,7 +68,8 @@ export async function handlePostback(
       // M-17［はい］［いいえ］
       if (choice !== 0) return send([messages.m05Cancelled()]);
       const after = await saveAndCheck(deps, action.event);
-      await send(after.plain ? [messages.m04Saved(action.event), ...after.messages] : after.messages);
+      if (after.merged) await send([messages.m04Already(action.event, liffUri(deps, "/events"))]);
+      else await send(after.plain ? [messages.m04Saved(action.event), ...after.messages] : after.messages);
       const req = action.requester;
       if (req) {
         const shift = await deps.events.get(req.eventId);
@@ -89,6 +109,13 @@ export async function handlePostback(
       }
       const after = await saveAndCheck(deps, { ...event, status: "confirmed" });
       return send(after.plain ? [messages.m04Saved(event), ...after.messages] : after.messages);
+    }
+    case "undoGroupEvent": {
+      // M-28［取り消す］
+      const event = await deps.events.get(action.eventId);
+      if (choice !== 0 || !event || event.userId !== userId) return;
+      await deps.events.remove(event.eventId);
+      return send([messages.m28Undone(event)]);
     }
     case "chooseJoin": {
       // M-26［予定1］［予定2］…［どれでもない］

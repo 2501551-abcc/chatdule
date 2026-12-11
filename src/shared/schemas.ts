@@ -176,6 +176,12 @@ export const groupInfo = z.object({
 export const pendingAction = z.discriminatedUnion("type", [
   /** M-03 予定の確認［はい］［いいえ］ */
   z.object({ type: z.literal("confirmEvent"), event: scheduleEvent }),
+  /** M-03c シフトのバイト先の確認［{バイト先}で登録］…［バイト先なしで登録］［登録しない］ */
+  z.object({
+    type: z.literal("confirmShiftAt"),
+    event: scheduleEvent,
+    workplaceIds: z.array(z.string()),
+  }),
   /** M-16 シフト表の確認［登録する］［やめる］ */
   z.object({ type: z.literal("confirmShifts"), events: z.array(scheduleEvent) }),
   /** M-18 どのバイト先のシフト表か［バイト先1］［バイト先2］… */
@@ -196,6 +202,8 @@ export const pendingAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("sameEvent"), keepEventId: z.string(), dropEventId: z.string() }),
   /** M-14 仮の予定のかぶり［参加する］［参加しない］ */
   z.object({ type: z.literal("joinTentative"), eventId: z.string() }),
+  /** M-28 グループから登録したお知らせ［取り消す］ */
+  z.object({ type: z.literal("undoGroupEvent"), eventId: z.string() }),
   /** M-26 参加する予定の選択［予定1］［予定2］…［どれでもない］ */
   z.object({ type: z.literal("chooseJoin"), eventIds: z.array(z.string()) }),
   /** M-06 調整の文面［文面を見る］（LIFF がまだないときは、トークに文面を出す） */
