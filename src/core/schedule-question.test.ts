@@ -67,3 +67,33 @@ describe("予定を聞く言葉", () => {
     expect(t.messenger.last()?.text).toBe("今日の予定はありません。");
   });
 });
+
+describe("登録のお知らせ（M-04・M-04b）", () => {
+  const ask = (t: ReturnType<typeof createTestDeps>, text: string, id: string) =>
+    handleDirectMessage({ userId: "U1", replyToken: "r", messageId: id, type: "text", text }, t.deps);
+
+  it("終わりの時刻まで出し、まったく同じシフトをもう一度登録しようとしたら「もう登録されています」と返す", async () => {
+    const { handlePostback } = await import("./postback.js");
+    const { readResult } = await import("../adapters/test-deps.js");
+    const shift = {
+      title: "バイト",
+      kind: "shift" as const,
+      date: "2026-12-12",
+      startTime: "18:00",
+      endTime: "22:00",
+    };
+    const t = createTestDeps({
+      now: { date: today, time: "11:00" },
+      reads: { 明日18時から22時バイト: readResult("planDecided", [shift]) },
+    });
+    await ask(t, "明日18時から22時バイト", "m1");
+    await handlePostback({ userId: "U1", data: t.button("はい"), replyToken: "r" }, t.deps);
+    expect(t.messenger.last()?.text).toBe("12/12(土) 18:00〜22:00 バイトを登録しました。");
+    await ask(t, "明日18時から22時バイト", "m2");
+    await handlePostback({ userId: "U1", data: t.button("はい"), replyToken: "r" }, t.deps);
+    expect(t.messenger.last()?.text).toBe(
+      "12/12(土) 18:00〜22:00 バイトは、もう登録されています。同じ予定なので、新しくは登録しませんでした。",
+    );
+    expect(t.events.all()).toHaveLength(1);
+  });
+});

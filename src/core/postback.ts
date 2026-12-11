@@ -2,7 +2,7 @@
 import { messages } from "./messages.js";
 import type { Deps, OutgoingMessage } from "./ports.js";
 import { readShiftTable } from "./direct.js";
-import { createPending, readPending, replyOrPush, saveAndCheck } from "./schedule.js";
+import { createPending, liffUri, readPending, replyOrPush, saveAndCheck } from "./schedule.js";
 
 export async function handlePostback(
   input: { userId: string; data: string; replyToken?: string },
@@ -28,15 +28,21 @@ export async function handlePostback(
       // M-03［はい］［いいえ］
       if (choice !== 0) return send([messages.m20Retry()]);
       const after = await saveAndCheck(deps, action.event);
-      if (after.merged) return send([messages.m04Saved(action.event)]);
+      if (after.merged) return send([messages.m04Already(action.event, liffUri(deps, "/events"))]);
       return send(after.plain ? [messages.m04Saved(action.event), ...after.messages] : after.messages);
     }
     case "confirmShifts": {
       // M-16［登録する］［やめる］
       if (choice !== 0) return send([messages.m05Cancelled()]);
       const notes: OutgoingMessage[] = [];
-      for (const e of action.events) notes.push(...(await saveAndCheck(deps, e)).messages);
-      return send([messages.m04SavedMany(action.events), ...notes]);
+      const saved: typeof action.events = [];
+      const already: typeof action.events = [];
+      for (const e of action.events) {
+        const after = await saveAndCheck(deps, e);
+        (after.merged ? already : saved).push(e);
+        notes.push(...after.messages);
+      }
+      return send([messages.m04SavedMany(saved, already), ...notes]);
     }
     case "chooseWorkplace": {
       // M-18［バイト先1］［バイト先2］…
@@ -49,7 +55,8 @@ export async function handlePostback(
       // M-17［はい］［いいえ］
       if (choice !== 0) return send([messages.m05Cancelled()]);
       const after = await saveAndCheck(deps, action.event);
-      await send(after.plain ? [messages.m04Saved(action.event), ...after.messages] : after.messages);
+      if (after.merged) await send([messages.m04Already(action.event, liffUri(deps, "/events"))]);
+      else await send(after.plain ? [messages.m04Saved(action.event), ...after.messages] : after.messages);
       const req = action.requester;
       if (req) {
         const shift = await deps.events.get(req.eventId);
