@@ -256,10 +256,14 @@ export const swapWatch = z.object({
   acceptors: z.array(z.string()),
 });
 
-/** グループで提案された日時の候補1つ（日付と開始時刻だけ。発言の本文は含めない） */
+/** グループで提案された日時の候補1つ（AI が読み取った項目だけ。発言の本文は含めない） */
 export const proposalCandidate = z.object({
+  /** 「遊ぶ」「飲み会」など、AI が付けた短い名前（決まったときの予定の名前になる） */
+  title: z.string(),
+  kind: eventKind,
   date: dateString,
   startTime: timeString.nullable(),
+  place: z.string().nullable(),
 });
 
 /**
