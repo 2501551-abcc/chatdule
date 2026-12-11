@@ -39,13 +39,42 @@ export function hasScheduleWords(text: string): boolean {
 const ACCEPT_SWAP = ["入れます", "入れる", "代わります", "かわります", "いけます", "行けます"];
 /** 参加する／しない言葉（F-12 ②）。「行けない」を先に調べないと「行け」で参加と誤判定する */
 const DECLINE = ["行けない", "いけない", "無理", "むり", "パス", "不参加"];
-const JOIN = ["行く", "いく", "いける", "行ける", "参加", "OK", "ok", "おけ", "了解"];
+const JOIN = [
+  "行く",
+  "いく",
+  "いける",
+  "行ける",
+  "参加",
+  "OK",
+  "ok",
+  "Ok",
+  "ＯＫ",
+  "おk",
+  "おK",
+  "おけ",
+  "オッケ",
+  "おっけ",
+  "了解",
+  "りょ",
+  "いいよ",
+  "いいね",
+  "賛成",
+];
 
 export function isSwapAccept(text: string): boolean {
   return ACCEPT_SWAP.some((w) => text.includes(w));
 }
 
 export type JoinReply = "join" | "decline" | null;
+
+/** 日時の提案に同意する言葉（Issue #5）。参加の言葉に加えて「それで」「いこう」「決まり」 */
+const AGREE = ["それで", "いこう", "決まり", "決定"];
+
+export function isAgreement(text: string): boolean {
+  return (
+    readJoinReply(text) === "join" || (readJoinReply(text) === null && AGREE.some((w) => text.includes(w)))
+  );
+}
 
 export function readJoinReply(text: string): JoinReply {
   if (DECLINE.some((w) => text.includes(w))) return "decline";

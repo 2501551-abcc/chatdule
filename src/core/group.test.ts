@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { AiReadResult } from "../shared/index.js";
 import { createTestDeps, readResult } from "../adapters/test-deps.js";
-import { handleGroupText, handleJoin, handleMemberLeft } from "./group.js";
+import { handleGroupEdit, handleGroupText, handleJoin, handleMemberLeft, handleUnsend } from "./group.js";
 import { handlePostback } from "./postback.js";
 import { makeEvent } from "./test-helpers.js";
 
@@ -176,7 +176,7 @@ describe("変更・中止・書き足し", () => {
     expect(t.events.all().map((e) => e.startTime)).toEqual(["12:00", "12:00"]);
   });
 
-  it("後から決まった場所は、その予定に書き足す（通知しない）", async () => {
+  it("後から決まった場所は、その予定に書き足し、何を変えたかを1対1で知らせる（M-32。v1.15）", async () => {
     const t = await setup({
       土曜11時ね: readResult("planDecided", [{ title: "遊ぶ", date: "2026-11-21", startTime: "11:00" }]),
       場所は天神で: readResult("addDetail", [{ place: "天神" }], { targetRef: "m1" }),
@@ -185,7 +185,9 @@ describe("変更・中止・書き足し", () => {
     const before = t.messenger.sent.length;
     await handleGroupText(say("U1", "場所は天神で", "m2"), t.deps);
     expect(t.events.all().map((e) => e.place)).toEqual(["天神", "天神"]);
-    expect(t.messenger.sent.length).toBe(before);
+    const notes = t.messenger.sent.slice(before).map((x) => [x.to, x.message.text]);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]?.[1]).toContain("「11/21(土) 11:00」から「11/21(土) 11:00 天神」に変更しました。");
   });
 });
 
@@ -210,6 +212,74 @@ describe("提案の段階のお知らせ（F-23）", () => {
     expect(toU2[0]?.message.text).toContain("10:00〜13:00に塾のシフトがあり、終わってから1時間あきます。");
     expect(t.messenger.sent.filter((s) => s.to === "U1")).toHaveLength(0);
     expect(t.events.all()).toHaveLength(1);
+  });
+});
+
+describe("提案への同意で予定が決まる（v1.17）", () => {
+  const proposal = readResult("planProposed", [
+    { title: "カラオケ", date: "2026-11-21", startTime: "18:00" },
+  ]);
+  const status = (t: Awaited<ReturnType<typeof setup>>) =>
+    Object.fromEntries(t.events.all().map((e) => [e.userId, e.status]));
+
+  it("提案した人以外が「おk」と返したら、提案した人と返した人は確定、ほかの利用者は仮の予定", async () => {
+    const t = await setup({ "土曜18時からカラオケどう？": proposal });
+    await t.addUser("U3");
+    t.messenger.members.add(`${G}#U3`);
+    await handleGroupText(say("U3", "やあ", "m01"), t.deps);
+    await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m1"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+    await handleGroupText(say("U2", "おk", "m2"), t.deps);
+    expect(status(t)).toEqual({ U1: "confirmed", U2: "confirmed", U3: "tentative" });
+    expect(t.events.all()[0]?.source.messageId).toBe("m1");
+    // その後の「いいよ」は参加の返事として、仮の予定を確定する
+    await handleGroupText(say("U3", "いいよ", "m3"), t.deps);
+    expect(status(t)).toEqual({ U1: "confirmed", U2: "confirmed", U3: "confirmed" });
+  });
+
+  it("Bot を使っていない人の同意でも決まる（提案した人は確定、ほかの利用者は仮の予定）", async () => {
+    const t = await setup({ "土曜18時からカラオケどう？": proposal });
+    await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m1"), t.deps);
+    await handleGroupText(say("X9", "いいね", "m2"), t.deps);
+    expect(status(t)).toEqual({ U1: "confirmed", U2: "tentative" });
+  });
+
+  it("提案した本人の「OK」では決めない。12時間を過ぎた同意では決めない", async () => {
+    const t = await setup({ "土曜18時からカラオケどう？": proposal });
+    await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m1"), t.deps);
+    await handleGroupText(say("U1", "OK?", "m2"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+    // 12時間で消えるように一時保存している（期限が過ぎると読めなくなる）
+    const ttl: number[] = [];
+    const put = t.deps.temp.put.bind(t.deps.temp);
+    t.deps.temp.put = async (key, value, sec) => {
+      if (key.startsWith("proposal-watch#")) ttl.push(sec);
+      return put(key, value, sec);
+    };
+    await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m3"), t.deps);
+    expect(ttl).toEqual([12 * 60 * 60]);
+    await t.temp.remove(`proposal-watch#${G}`);
+    await handleGroupText(say("U2", "おk", "m4"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+  });
+
+  it("雑談が続いても、時間内なら「それでいこう」で決まる", async () => {
+    const t = await setup({ "土曜18時からカラオケどう？": proposal });
+    await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m1"), t.deps);
+    for (const n of [2, 3, 4, 5, 6, 7]) await handleGroupText(say("U2", "へー", `m${n}`), t.deps);
+    await handleGroupText(say("U2", "それでいこう", "m8"), t.deps);
+    expect(status(t)).toEqual({ U1: "confirmed", U2: "confirmed" });
+  });
+
+  it("候補が2つ（「15か16」）の提案のあとの「おけ」では登録しない", async () => {
+    const two = readResult("planProposed", [
+      { title: "飲み会", date: "2026-11-15", startTime: null },
+      { title: "飲み会", date: "2026-11-16", startTime: null },
+    ]);
+    const t = await setup({ "15か16やね": two });
+    await handleGroupText(say("U1", "15か16やね", "m1"), t.deps);
+    await handleGroupText(say("U2", "おけ", "m2"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
   });
 });
 
@@ -327,5 +397,58 @@ describe("グループの出入り", () => {
     await handleMemberLeft(t.deps, G, ["U2"]);
     expect(t.events.all().map((e) => e.userId)).toEqual(["U1"]);
     expect((await t.users.getGroup(G))?.userIds).toEqual(["U1"]);
+  });
+});
+
+describe("グループの発言の編集（F-21）", () => {
+  const edited = readResult("planDecided", [
+    { title: "天神で遊ぶ", date: "2026-11-21", startTime: "13:00", place: "天神" },
+  ]);
+
+  it("編集されたら読み直して、その発言から登録した予定（全員分）を直す", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided, 土曜13時に天神ね: edited });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupEdit(say("U1", "土曜13時に天神ね", "m1"), t.deps);
+    const all = t.events.all();
+    expect(all).toHaveLength(2);
+    expect(all.map((e) => [e.userId, e.startTime, e.status])).toEqual([
+      ["U1", "13:00", "confirmed"],
+      ["U2", "13:00", "tentative"],
+    ]);
+  });
+
+  it("読み直して予定でなくなったら、その発言から登録した予定を消す", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided, 土曜どうする: readResult("planProposed") });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupEdit(say("U1", "土曜どうする", "m1"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+  });
+
+  it("予定を登録していない発言が編集されたら、新しい発言として読む", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    await handleGroupEdit(say("U1", "土曜11時に天神ね", "m9"), t.deps);
+    expect(t.events.all()).toHaveLength(2);
+  });
+});
+
+describe("予定を直した・消したときのお知らせ（M-32・M-33。v1.15）", () => {
+  it("グループで中止になったら、消したことを1対1で知らせる", async () => {
+    const t = await setup({
+      土曜11時に天神ね: decided,
+      土曜の中止で: readResult("cancel", [], { targetRef: "m1" }),
+    });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleGroupText(say("U1", "土曜の中止で", "m2"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+    expect(t.messenger.last()?.text).toContain(
+      "で中止になったので、11/21(土) 11:00 天神で遊ぶを予定から外しました。",
+    );
+  });
+
+  it("送信取消で消したときも知らせる", async () => {
+    const t = await setup({ 土曜11時に天神ね: decided });
+    await handleGroupText(say("U1", "土曜11時に天神ね", "m1"), t.deps);
+    await handleUnsend(t.deps, "m1");
+    expect(t.messenger.last()?.text).toContain("元の発言が送信取消されたので");
   });
 });

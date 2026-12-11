@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
-  LIFF の画面（仕様書 4-3）。初期設定・予定一覧（カレンダー／リスト）・予定の編集・文面の選択を1つのページで出す。担当：D
-  開き方：https://liff.line.me/{LIFF ID}/settings ・ /events ・ /drafts?id=…
+  LIFF の画面（仕様書 4-3）。初期設定・予定一覧（カレンダー／リスト）・予定の編集・文面の選択・みんなの空き時間を1つのページで出す。担当：D
+  開き方：https://liff.line.me/{LIFF ID}/settings ・ /events ・ /drafts?id=… ・ /group-free?groupId=…
   データの読み書きは ④ 画面用 Lambda（/api/...）に、LIFF の ID トークンを付けて頼む。
   __LIFF_ID__ は ④ が返すときに本物の LIFF ID に置きかわる。
 -->
@@ -231,13 +231,26 @@
           <label>${I.title}<span>予定名</span><input id="f_title" value="${esc(v.title)}" /></label>
           <label>${I.date}<span>日付</span><input id="f_date" type="date" value="${esc(v.date)}" /></label>
           <label>${I.time}<span>開始</span><input id="f_start" type="time" value="${esc(v.startTime ?? "")}" /></label>
-          <label>${I.time}<span>終了</span><input id="f_end" type="time" value="${esc(v.endTime ?? "")}" placeholder="未定" />${v.endTime ? "" : '<small style="color:var(--sub)">未定</small>'}</label>
+          <label>${I.time}<span>終了</span>${
+            v.endTime
+              ? `<input id="f_end" type="time" value="${esc(v.endTime)}" />`
+              : '<input id="f_end" type="time" value="" style="display:none" /><b id="endUnset" style="flex:1;font-weight:400">未定</b><button class="ghost" id="setEnd" type="button" style="padding:6px 10px;font-size:13px">時刻を入れる</button>'
+          }</label>
           <label>${I.place}<span>場所</span><input id="f_place" list="places" value="${esc(v.place ?? "")}" enterkeyhint="done" /></label>
           <datalist id="places">${places.map((p) => `<option value="${esc(p)}">`).join("")}</datalist>
           <label>${I.kind}<span>種類</span><select id="f_kind">${Object.entries(KIND).map(([k, n]) => `<option value="${k}" ${k === v.kind ? "selected" : ""}>${n}</option>`).join("")}</select></label>
           <div class="row"><button class="wide" id="save">保存する</button></div>
           ${e ? '<div class="row"><button class="danger wide" id="del">削除する</button></div>' : ""}
         `);
+        // 終わり未定のときは［時刻を入れる］で入れる
+        const setEnd = $("#setEnd");
+        if (setEnd)
+          setEnd.onclick = () => {
+            setEnd.remove();
+            $("#endUnset").remove();
+            $("#f_end").style.display = "";
+            $("#f_end").focus();
+          };
         // キーボードで［保存する］が隠れないように、入力中の欄を見える所に出す
         document.querySelectorAll("#sheetBody input").forEach((i) => i.addEventListener("focus", () => setTimeout(() => i.scrollIntoView({ block: "center" }), 300)));
         $("#save").onclick = async () => {
@@ -345,6 +358,49 @@
         );
       }
 
+      // ---- みんなの空き時間（M-15 のボタン。F-20） ----
+      async function showGroupFree(groupId, range = "これから1週間") {
+        $("#app").innerHTML = '<p class="msg">読み込み中…</p>';
+        if (!groupId) {
+          const { groups } = await api("GET", "/groups");
+          $("#app").innerHTML =
+            "<h2>どのグループのみんなの空き時間を出しますか？</h2>" +
+            (groups.length
+              ? groups.map((g, i) => `<div class="card"><button class="ghost wide" data-g="${i}">${esc(g.name)}</button></div>`).join("")
+              : '<p class="msg">Botを追加したグループがまだありません。</p>');
+          document.querySelectorAll("[data-g]").forEach((b) => (b.onclick = () => showGroupFree(groups[Number(b.dataset.g)].groupId)));
+          return;
+        }
+        const r = await api("GET", `/groups/${encodeURIComponent(groupId)}/free?range=${encodeURIComponent(range)}`);
+        const days = r.days.filter((d) => d.slots.length > 0 || d.openEndFrom);
+        const who = `Bot利用者${r.userCount}人全員が空いています` + (r.nonUserCount ? `（Botを使っていない人が${r.nonUserCount}人います）` : "");
+        const lines = days.map((d) => `${dayLabel(d.date)} ${[...d.slots.map((s) => `${s.start}〜${s.end}`), ...(d.openEndFrom ? [`${d.openEndFrom}から終わり未定の予定あり`] : [])].join("、")}`);
+        $("#app").innerHTML = `
+          <h2>${esc(r.groupName)}のみんなの空き時間</h2>
+          <div class="seg">${["これから1週間", "今週", "来週"].map((x) => `<button data-r="${x}" class="${x === range ? "on" : ""}">${x}</button>`).join("")}</div>
+          <p class="meta" style="color:var(--sub);font-size:13px;margin:4px">${esc(who)}。予定の中身は出していません。</p>
+          ${
+            lines.length
+              ? days.map((d, i) => `<div class="card"><b>${dayLabel(d.date)}</b><div style="color:var(--green);margin-top:4px">${esc(lines[i].slice(lines[i].indexOf(" ") + 1))}</div></div>`).join("")
+              : `<p class="msg">${esc(range)}に全員が空いている時間はありません。</p>`
+          }
+          ${lines.length ? '<div class="bar"><button class="wide" id="share">グループに送る</button></div>' : ""}`;
+        document.querySelectorAll("[data-r]").forEach((b) => (b.onclick = () => showGroupFree(groupId, b.dataset.r)));
+        const share = $("#share");
+        if (share)
+          share.onclick = async () => {
+            const text = `【${range}のみんなの空き時間】\n${lines.join("\n")}\n（${who}）`;
+            // 送るのは必ず利用者本人（シェア機能で、自分の名前で送る）
+            if (liff.isApiAvailable("shareTargetPicker")) {
+              const res = await liff.shareTargetPicker([{ type: "text", text }]).catch(fail);
+              if (res) liff.closeWindow();
+            } else {
+              await navigator.clipboard?.writeText(text);
+              alert("コピーしました。トークに貼り付けて送ってください。");
+            }
+          };
+      }
+
       (async () => {
         try {
           await liff.init({ liffId: LIFF_ID });
@@ -353,6 +409,7 @@
           const id = new URLSearchParams(location.search).get("id");
           if (page.startsWith("/settings")) await showSettings();
           else if (page.startsWith("/drafts") && id) await showDrafts(id);
+          else if (page.startsWith("/group-free")) await showGroupFree(new URLSearchParams(location.search).get("groupId"));
           else await showEvents();
         } catch (e) {
           $("#app").innerHTML = `<p class="msg">${esc(e.message || "読み込めませんでした")}</p>`;

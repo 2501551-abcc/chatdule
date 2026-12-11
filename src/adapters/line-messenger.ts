@@ -11,7 +11,7 @@ const DATA_API = "https://api-data.line.me/v2/bot";
 export function toLineAction(q: MessageAction): Record<string, unknown> {
   if ("uri" in q) return { type: "uri", label: q.label, uri: q.uri };
   if ("text" in q) return { type: "message", label: q.label, text: q.text };
-  return { type: "postback", label: q.label, data: q.data, displayText: q.label };
+  return { type: "postback", label: q.label, data: q.data, displayText: q.displayText ?? q.label };
 }
 
 export function toLineMessage(m: OutgoingMessage): Record<string, unknown> {
@@ -81,6 +81,16 @@ export function createLineMessenger(accessToken: string, fetchFn: typeof fetch =
         typeof body.groupName === "string"
         ? body.groupName
         : "グループ";
+    },
+    async getGroupMemberCount(groupId) {
+      const res = await fetchFn(`${API}/group/${encodeURIComponent(groupId)}/members/count`, {
+        headers: auth,
+      });
+      if (!res.ok) return null;
+      const body: unknown = await res.json();
+      return typeof body === "object" && body !== null && "count" in body && typeof body.count === "number"
+        ? body.count
+        : null;
     },
   };
 }

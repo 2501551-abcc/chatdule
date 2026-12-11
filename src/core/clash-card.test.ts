@@ -105,4 +105,32 @@ describe("予定の確認（M-03）のカード", () => {
     expect(card).toContain("バイト");
     expect(card).toContain("12/12(土) 18:00〜22:00");
   });
+
+  it("帯のふち（赤い線）は予定の文字にかからない（文字を線の下にずらす）", () => {
+    const early = makeEvent({
+      title: "バイト",
+      kind: "shift",
+      date: "2026-12-12",
+      startTime: "17:00",
+      endTime: "22:00",
+    });
+    const late = makeEvent({
+      title: "バイト",
+      kind: "shift",
+      date: "2026-12-12",
+      startTime: "18:00",
+      endTime: "22:00",
+    });
+    const card = clashCard({
+      tone: "certain",
+      title: "予定がかぶってます",
+      newEvent: early,
+      existing: [late],
+      band: clashBand("certain", early, late),
+      note: "",
+    });
+    const json = JSON.stringify(card);
+    // 17:00 の予定の文字は、18:00 の線より下から始まる
+    expect(json).toMatch(/"paddingTop":"\d+px"/);
+  });
 });

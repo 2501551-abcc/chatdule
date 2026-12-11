@@ -7,9 +7,12 @@ export function createConsoleMessenger(print: (line: string) => void = console.l
   sent: { to: string; kind: "reply" | "push"; message: OutgoingMessage }[];
   /** グループのメンバー（isGroupMember の答え）。テストで足す */
   members: Set<string>;
+  /** グループの人数（getGroupMemberCount の答え）。テストで足す */
+  memberCounts: Map<string, number>;
 } {
   const sent: { to: string; kind: "reply" | "push"; message: OutgoingMessage }[] = [];
   const members = new Set<string>();
+  const memberCounts = new Map<string, number>();
   const show = (kind: "reply" | "push", to: string, ms: OutgoingMessage[]) => {
     for (const m of ms) {
       sent.push({ to, kind, message: m });
@@ -34,8 +37,12 @@ export function createConsoleMessenger(print: (line: string) => void = console.l
     async getGroupName() {
       return "テストのグループ";
     },
+    async getGroupMemberCount(groupId) {
+      return memberCounts.get(groupId) ?? null;
+    },
     last: () => sent.at(-1)?.message,
     sent,
     members,
+    memberCounts,
   };
 }

@@ -63,7 +63,7 @@ function judge(
     target.startTime !== null && target.date === other.date && target.startTime === other.startTime;
   if (sameStart && isSameEvent(target, other)) return { kind: "same", with: other };
   if (sameStart || isCertain(a, b)) return { kind: "certain", with: other };
-  if (isMaybe(a, b)) return { kind: "maybe", with: other };
+  if (isMaybe(a, b) || openEndMaybe(a, b, config)) return { kind: "maybe", with: other };
   return shortGap(a, b, other, config);
 }
 
@@ -92,6 +92,18 @@ function isMaybe(a: Span, b: Span): boolean {
   if (a.type === "fuzzy") return touches(a, b);
   if (b.type === "fuzzy") return touches(b, a);
   return false;
+}
+
+/**
+ * 前の予定の終わりが未定で、後の予定がその開始から少しの間（config.openEndMaybeMinutes 未満）に始まる
+ * （例：21:00〜終わり未定のバイトと、22:00の待ち合わせ）。終わるか分からないので「かぶるかも」とする。
+ * （v1.14。それまでは「かぶりとはしない」だった）
+ */
+function openEndMaybe(a: Span, b: Span, config: ScheduleConfig): boolean {
+  const [first, second] = a.start <= b.start ? [a, b] : [b, a];
+  if (first.type !== "openEnd" || second.type === "period") return false;
+  const after = second.start - first.start;
+  return after > 0 && after < config.openEndMaybeMinutes;
 }
 
 function shortGap(a: Span, b: Span, other: ScheduleEvent, config: ScheduleConfig): Clash | null {

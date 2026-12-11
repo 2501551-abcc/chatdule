@@ -4,6 +4,8 @@
 export interface ScheduleConfig {
   /** 提案の段階のお知らせ（F-23・M-23）で見る前後の時間（分） */
   proposalWindowMinutes: number;
+  /** 終わり未定の予定の開始から、この時間（分）未満に始まる予定は「かぶるかも」（M-22。v1.14） */
+  openEndMaybeMinutes: number;
   /** 予定の間が短いと知らせる（M-22）しきい値（分）。これ未満なら知らせる */
   shortGapMinutes: number;
   /** あいまいな時刻の範囲（0時からの分）。朝 6:00〜10:00 など */
@@ -13,6 +15,8 @@ export interface ScheduleConfig {
   /** 空き時間を数える1日の時間帯（0時からの分）。仕様書では未定。決まるまでは 8:00〜23:00 */
   freeDayStart: number;
   freeDayEnd: number;
+  /** 日時の提案に同意を待つ時間（時間。Issue #5・v1.17） */
+  proposalWatchHours: number;
   /** 交代の依頼の後に見る発言の数（F-05） */
   swapWatchCount: number;
   /** 交代の転送を待つ時間（秒。F-24） */
@@ -25,6 +29,7 @@ export interface ScheduleConfig {
 
 export const defaultConfig: ScheduleConfig = {
   proposalWindowMinutes: 120,
+  openEndMaybeMinutes: 3 * 60,
   shortGapMinutes: 30,
   vagueRanges: {
     morning: { start: 6 * 60, end: 10 * 60 },
@@ -34,6 +39,7 @@ export const defaultConfig: ScheduleConfig = {
     night: { start: 18 * 60, end: 23 * 60 },
   },
   slotMinutes: 15,
+  proposalWatchHours: 12,
   freeDayStart: 8 * 60,
   freeDayEnd: 23 * 60,
   swapWatchCount: 5,

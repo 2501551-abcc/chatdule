@@ -1,23 +1,31 @@
 // Bot を追加したグループの発言の処理（仕様書 F-03・F-05・F-12・F-13・F-19・F-23）。担当：B
-// グループには返信しない（追加時の案内を除く）。本人への知らせはプッシュメッセージで送る。
+// グループには返信しない（追加時の案内と、Bot をメンションされたときの参加確認 M-29 を除く）。
+// 本人への知らせはプッシュメッセージで送る。
 // どのグループの情報を誰に見せるかは、AI ではなくここ（プログラム）で決める。
 import {
+  addDays,
+  diffDays,
   formatJp,
   groupInfo,
+  groupInvite,
   messageLog,
+  proposalWatch,
   swapWatch,
   type AiContextEvent,
   type AiReadResult,
   type GroupInfo,
+  type ProposalCandidate,
+  type ProposalWatch,
   type ScheduleEvent,
   type SwapWatch,
 } from "../shared/index.js";
 import { z } from "zod";
 import { logMessage } from "./direct.js";
 import { messages } from "./messages.js";
-import type { Deps } from "./ports.js";
-import { hasScheduleWords, isSwapAccept, readJoinReply } from "./prefilter.js";
+import type { Deps, OutgoingMessage } from "./ports.js";
+import { hasScheduleWords, isAgreement, isSwapAccept, readJoinReply } from "./prefilter.js";
 import { proposalLines } from "./proposal.js";
+import { readMessage } from "./read.js";
 import { createPending, liffUri, loadEvents, saveAndCheck } from "./schedule.js";
 
 export interface GroupMessage {
@@ -27,6 +35,10 @@ export interface GroupMessage {
   messageId?: string;
   text: string;
   quotedMessageId?: string;
+  /** Bot がメンションされた（text からメンションの部分は取ってある） */
+  mentionsBot?: boolean;
+  /** グループに返事をするとき（M-29）に使う */
+  replyToken?: string;
 }
 
 /** グループの記録を読む。なければ作る */
@@ -45,7 +57,7 @@ export async function ensureGroup(deps: Deps, groupId: string): Promise<GroupInf
 }
 
 /** Bot を使っていて（ブロックしていない）、今もグループのメンバーの人だけ（F-13） */
-async function membersUsingBot(deps: Deps, group: GroupInfo): Promise<string[]> {
+export async function membersUsingBot(deps: Deps, group: GroupInfo): Promise<string[]> {
   const ok: string[] = [];
   for (const userId of group.userIds) {
     const user = await deps.users.getUser(userId);
@@ -63,6 +75,36 @@ async function membersUsingBot(deps: Deps, group: GroupInfo): Promise<string[]> 
     await deps.users.saveGroup({ ...group, userIds: group.userIds.filter((u) => ok.includes(u)) });
   }
   return ok;
+}
+
+/** 予定を消して、本人に何をしたかを知らせる（v1.15） */
+async function removeWithNotice(deps: Deps, e: ScheduleEvent, reason: string): Promise<void> {
+  await deps.events.remove(e.eventId);
+  await pushTo(deps, e.userId, [messages.m33Removed(e, reason, liffUri(deps, "/events"))]);
+}
+
+/** 直した予定を保存して、本人に何をしたか（と、かぶり）を知らせる（v1.15） */
+async function updateWithNotice(
+  deps: Deps,
+  group: GroupInfo,
+  before: ScheduleEvent,
+  after: ScheduleEvent,
+  reason: string,
+): Promise<void> {
+  const same =
+    before.title === after.title &&
+    before.date === after.date &&
+    before.startTime === after.startTime &&
+    before.endTime === after.endTime &&
+    before.endDate === after.endDate &&
+    before.vagueTime === after.vagueTime &&
+    before.place === after.place;
+  if (same) return;
+  const checked = await saveAndCheck(deps, after, { groupName: group.name });
+  await pushTo(deps, after.userId, [
+    messages.m32Changed(before, after, reason, liffUri(deps, "/events")),
+    ...checked.messages,
+  ]);
 }
 
 /** プッシュで送る（ブロックした人には送らない） */
@@ -126,10 +168,16 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
     await deps.users.addUserGroup(speakerId, group.groupId);
   }
 
+  // Bot をメンションした発言は、参加確認（M-29）を出す（v1.13）
+  if (m.mentionsBot) return openInvite(deps, group, speakerId, m);
+
   // ① 交代の依頼の後の5件：引き受ける言葉（AI には渡さない）
   const swapHandled = await watchSwaps(deps, group, m);
 
-  // ② 仮の予定がある人の、参加する／しない返事（AI には渡さない）
+  // ② 日時の提案への同意（「おk」など。AI には渡さない）で、予定が決まったとする（v1.17）
+  if (await agreeToProposal(deps, group, m)) return;
+
+  // ③ 仮の予定がある人の、参加する／しない返事（AI には渡さない）
   if (speakerId && (await handleJoinReply(deps, group, speakerId, m))) return;
   if (swapHandled) return;
 
@@ -139,7 +187,7 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
   const today = deps.now().date;
   let result: AiReadResult;
   try {
-    result = await deps.ai.readMessage({
+    result = await readMessage(deps, {
       text: m.text,
       today,
       upcomingEvents: await groupContext(deps, group),
@@ -154,6 +202,7 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
     case "planDecided":
       return registerDecided(deps, group, speakerId, m, result);
     case "planProposed":
+      await rememberProposal(deps, group, m, result);
       return notifyProposal(deps, group, speakerId, result, false);
     case "swapRequest":
       await openSwapWatch(deps, group, speakerId, m, result);
@@ -173,8 +222,10 @@ async function registerDecided(
   deps: Deps,
   group: GroupInfo,
   speakerId: string | null,
-  m: GroupMessage,
+  m: Pick<GroupMessage, "messageId">,
   result: AiReadResult,
+  /** 確定の予定にする人（言い出した人のほか、提案に同意した人など） */
+  confirmedIds: (string | null)[] = [speakerId],
 ): Promise<void> {
   const members = await membersUsingBot(deps, group);
   const eventIds: string[] = [];
@@ -192,7 +243,7 @@ async function registerDecided(
         userId,
         title: found.title,
         kind: found.kind,
-        status: userId === speakerId ? "confirmed" : "tentative",
+        status: confirmedIds.includes(userId) ? "confirmed" : "tentative",
         date: found.date,
         startTime: found.startTime,
         endTime: found.endTime,
@@ -223,7 +274,198 @@ async function registerDecided(
   for (const [userId, ms] of outbox) await pushTo(deps, userId, ms);
 }
 
+/**
+ * M-29：Bot をメンションして決めた予定（v1.13）。グループに参加確認を返す。
+ * 言い出した人は確定、ほかの利用者は仮の予定で登録し、招待のお知らせ（M-30）を送る。
+ */
+async function openInvite(
+  deps: Deps,
+  group: GroupInfo,
+  speakerId: string | null,
+  m: GroupMessage,
+): Promise<void> {
+  const answer = async (ms: OutgoingMessage[]) => {
+    if (m.replyToken) await deps.messenger.reply(m.replyToken, ms);
+  };
+  // 予定に関する言葉がない発言は、メンションされても AI に渡さない（6章 プライバシー）
+  if (!hasScheduleWords(m.text)) return answer([messages.m29NoDate()]);
+  const today = deps.now().date;
+  let result: AiReadResult;
+  try {
+    result = await readMessage(deps, {
+      text: m.text,
+      today,
+      upcomingEvents: await groupContext(deps, group),
+    });
+  } catch (e) {
+    console.error("メンションされた発言を読めませんでした", e instanceof Error ? e.name : "unknown");
+    return answer([messages.m11Error()]);
+  }
+  const found = result.intent === "none" ? undefined : result.events.find((e) => e.date);
+  if (!found?.date || !m.messageId) return answer([messages.m29NoDate()]);
+
+  const invite = groupInvite.parse({
+    groupId: group.groupId,
+    messageId: m.messageId,
+    event: {
+      title: found.title,
+      kind: found.kind === "shift" ? "play" : found.kind,
+      date: found.date,
+      startTime: found.startTime,
+      endTime: found.endTime,
+      endDate: found.endDate,
+      vagueTime: found.startTime ? null : found.vagueTime,
+      place: found.place,
+    },
+  });
+  const inviteId = deps.newId();
+  // 予定の日の次の日まで押せる
+  const days = Math.max(1, diffDays(today, addDays(invite.event.endDate ?? invite.event.date, 1)) + 1);
+  await deps.temp.put(`invite#${inviteId}`, invite, Math.min(days, 60) * 24 * 60 * 60);
+  await answer([messages.m29Invite(invite.event, inviteId)]);
+
+  const eventIds: string[] = [];
+  for (const userId of await membersUsingBot(deps, group)) {
+    const event = inviteEvent(deps, invite, userId, userId === speakerId ? "confirmed" : "tentative");
+    const after = await saveAndCheck(deps, event, { groupName: group.name });
+    if (!after.merged) eventIds.push(event.eventId);
+    if (userId !== speakerId && after.plain && !after.merged) {
+      const id = await createPending(deps, userId, { type: "joinTentative", eventId: event.eventId });
+      await pushTo(deps, userId, [messages.m30Invited(group.name, event, id, liffUri(deps, "/events"))]);
+    } else if (userId === speakerId && after.plain && !after.merged) {
+      // 言い出した人にも、何をしたかを1対1で知らせる（M-31。間が短い・かぶるかもはその後に続ける）
+      await pushTo(deps, userId, [messages.m31Joined(event, liffUri(deps, "/events")), ...after.messages]);
+    } else {
+      await pushTo(deps, userId, after.messages);
+    }
+  }
+  await logMessage(deps, { messageId: m.messageId, groupId: group.groupId, userId: speakerId, eventIds });
+}
+
+function inviteEvent(
+  deps: Deps,
+  invite: z.infer<typeof groupInvite>,
+  userId: string,
+  status: ScheduleEvent["status"],
+): ScheduleEvent {
+  return {
+    eventId: deps.newId(),
+    userId,
+    ...invite.event,
+    status,
+    workplaceId: null,
+    source: { type: "group", groupId: invite.groupId, messageId: invite.messageId },
+  };
+}
+
+/**
+ * M-29 の［参加］［不参加］が押された（data は inv:{id}:{0|1}）。グループには返事をしない
+ * （押した人の名前で「参加します」がグループに出る）。Bot を友だち追加していない人は登録できないので何もしない。
+ */
+export async function handleGroupPostback(
+  deps: Deps,
+  input: { groupId: string; userId: string; data: string },
+): Promise<void> {
+  const [prefix, inviteId, choiceText] = input.data.split(":");
+  if (prefix !== "inv" || !inviteId) return;
+  const parsed = groupInvite.safeParse(await deps.temp.get(`invite#${inviteId}`));
+  if (!parsed.success || parsed.data.groupId !== input.groupId) return;
+  const invite = parsed.data;
+  const user = await deps.users.getUser(input.userId);
+  if (!user || user.blocked) return;
+  let group = await ensureGroup(deps, input.groupId);
+  if (!group.userIds.includes(user.userId)) {
+    // 押せるのはメンバーだけのはずだが、念のため確かめる（F-13）
+    if (!(await deps.messenger.isGroupMember(group.groupId, user.userId).catch(() => false))) return;
+    group = { ...group, userIds: [...group.userIds, user.userId] };
+    await deps.users.saveGroup(group);
+    await deps.users.addUserGroup(user.userId, group.groupId);
+  }
+  const mine = (await copiesOf(deps, group, invite.messageId)).filter((e) => e.userId === user.userId);
+
+  if (choiceText !== "0") {
+    // 不参加：その人の分を消して知らせる
+    for (const e of mine) await removeWithNotice(deps, e, "［不参加］を押した");
+    return;
+  }
+  const current = mine[0];
+  const listUri = liffUri(deps, "/events");
+  // もう確定している（言い出した人、または「参加します」の発言を先に処理した）ときも、押したことが分かるように知らせる
+  if (current?.status === "confirmed")
+    return pushTo(deps, user.userId, [messages.m31Joined(current, listUri, true)]);
+  const event = current
+    ? { ...current, status: "confirmed" as const }
+    : inviteEvent(deps, invite, user.userId, "confirmed");
+  const after = await saveAndCheck(deps, event, { groupName: group.name });
+  if (after.merged) return pushTo(deps, user.userId, [messages.m04Already(event, listUri)]);
+  await pushTo(
+    deps,
+    user.userId,
+    after.plain ? [messages.m31Joined(event, listUri), ...after.messages] : after.messages,
+  );
+}
+
 /** F-23：提案の段階のお知らせ。同じ提案（同じ日時）には1回だけ。候補が複数なら1通にまとめる */
+/** 日時の提案を覚えておく（同意の返事を待つ。Issue #5・v1.17）。新しい提案が来たら上書きする */
+async function rememberProposal(
+  deps: Deps,
+  group: GroupInfo,
+  m: GroupMessage,
+  result: AiReadResult,
+): Promise<void> {
+  const candidates: ProposalCandidate[] = [];
+  for (const e of result.events) {
+    if (!e.date || e.kind === "shift") continue;
+    candidates.push({ title: e.title, kind: e.kind, date: e.date, startTime: e.startTime, place: e.place });
+  }
+  if (candidates.length === 0) return;
+  const value: ProposalWatch = {
+    proposerUserId: m.userId ?? null,
+    messageId: m.messageId ?? null,
+    candidates,
+  };
+  await deps.temp.put(`proposal-watch#${group.groupId}`, value, deps.config.proposalWatchHours * 60 * 60);
+}
+
+/**
+ * 提案から一定の時間（12時間）の間に、提案した人以外が同意（「おけ」「いいよ」「それでいこう」など）したら、
+ * 予定が決まったとして登録する（Issue #5・v1.17）。提案した人と同意した人は確定、ほかの利用者は仮の予定（M-28）。
+ * 日時を含む発言は AI に渡す（ここでは決めない）。候補が2つ以上（「15か16」）なら登録しない。
+ */
+async function agreeToProposal(deps: Deps, group: GroupInfo, m: GroupMessage): Promise<boolean> {
+  const key = `proposal-watch#${group.groupId}`;
+  const raw = await deps.temp.get(key);
+  if (!raw) return false;
+  const parsed = proposalWatch.safeParse(raw);
+  if (!parsed.success) {
+    await deps.temp.remove(key);
+    return false;
+  }
+  const p = parsed.data;
+  // 別の発言へのリプライは、この提案への返事ではない
+  const aboutThis = !m.quotedMessageId || m.quotedMessageId === p.messageId;
+  if (!aboutThis || !m.userId || m.userId === p.proposerUserId) return false;
+  if (hasScheduleWords(m.text) || !isAgreement(m.text)) return false;
+  await deps.temp.remove(key);
+  const only = p.candidates.length === 1 ? p.candidates[0] : undefined;
+  if (!only) return false;
+  const proposer = p.proposerUserId ? await deps.users.getUser(p.proposerUserId) : null;
+  const proposerId = proposer && !proposer.blocked ? proposer.userId : null;
+  const replier = await deps.users.getUser(m.userId);
+  const replierId = replier && !replier.blocked ? replier.userId : null;
+  const result: AiReadResult = {
+    intent: "planDecided",
+    events: [{ ...only, endTime: null, endDate: null, vagueTime: null }],
+    targetRef: null,
+    freeTimeRange: null,
+  };
+  await registerDecided(deps, group, proposerId, { messageId: p.messageId ?? undefined }, result, [
+    proposerId,
+    replierId,
+  ]);
+  return true;
+}
+
 async function notifyProposal(
   deps: Deps,
   group: GroupInfo,
@@ -403,11 +645,15 @@ async function handleJoinReply(
     return true;
   }
   if (reply === "decline") {
-    await deps.events.remove(target.eventId);
+    await removeWithNotice(deps, target, `${group.name}で参加しないと返事した`);
     return true;
   }
   const after = await saveAndCheck(deps, { ...target, status: "confirmed" }, { groupName: group.name });
-  await pushTo(deps, userId, after.messages);
+  await pushTo(
+    deps,
+    userId,
+    after.plain ? [messages.m31Joined(target, liffUri(deps, "/events")), ...after.messages] : after.messages,
+  );
   return true;
 }
 
@@ -433,21 +679,66 @@ async function updateTarget(deps: Deps, group: GroupInfo, result: AiReadResult):
           vagueTime: (e.startTime ?? found.startTime) ? null : e.vagueTime,
           place: e.place ?? found.place,
         };
-    if (!isChange) {
-      // 書き足しは確認・通知をしない
-      await deps.events.save(updated);
-      continue;
-    }
-    const after = await saveAndCheck(deps, updated, { groupName: group.name });
-    // 変更でかぶりがなくなった場合は知らせない（かぶったときだけ知らせる）
-    if (!after.plain || after.messages.length > 0) await pushTo(deps, e.userId, after.messages);
+    // 何を変えたかを知らせる（v1.15。それまでは、かぶったときだけ知らせていた）
+    await updateWithNotice(
+      deps,
+      group,
+      e,
+      updated,
+      isChange ? `${group.name}で予定が変わった` : `${group.name}で場所や時刻が決まった`,
+    );
+  }
+}
+
+/**
+ * F-21：グループの発言が編集された。編集後の内容で読み直して、その発言から登録した予定を直す。
+ * その発言から登録した予定がなければ、新しい発言として読む。読み直して予定でなくなったら削除する。
+ */
+export async function handleGroupEdit(m: GroupMessage, deps: Deps): Promise<void> {
+  const group = await deps.users.getGroup(m.groupId);
+  const copies = group && m.messageId ? await copiesOf(deps, group, m.messageId) : [];
+  if (!group || copies.length === 0) return handleGroupText(m, deps);
+
+  const removeAll = async () => {
+    for (const e of copies)
+      await removeWithNotice(deps, e, `${group.name}の発言が編集されて、予定ではなくなった`);
+  };
+  if (!hasScheduleWords(m.text)) return removeAll();
+  let result: AiReadResult;
+  try {
+    result = await readMessage(deps, {
+      text: m.text,
+      today: deps.now().date,
+      upcomingEvents: await groupContext(deps, group),
+    });
+  } catch (e) {
+    console.error("編集された発言を読めませんでした", e instanceof Error ? e.name : "unknown");
+    return;
+  }
+  const found = result.intent === "planDecided" ? result.events.find((e) => e.date) : undefined;
+  if (!found?.date) return removeAll();
+  for (const e of copies) {
+    const updated: ScheduleEvent = {
+      ...e,
+      // バイト先のシフトは「〇〇のシフト」のまま
+      title: e.workplaceId ? e.title : found.title,
+      date: found.date,
+      startTime: found.startTime,
+      endTime: found.endTime,
+      endDate: found.endDate,
+      vagueTime: found.startTime ? null : found.vagueTime,
+      place: found.place,
+    };
+    await updateWithNotice(deps, group, e, updated, `${group.name}の発言が編集された`);
   }
 }
 
 /** 中止（「中止で」）：そのグループから登録した予定を削除する */
 async function cancelTarget(deps: Deps, group: GroupInfo, result: AiReadResult): Promise<void> {
   if (!result.targetRef) return;
-  for (const e of await copiesOf(deps, group, result.targetRef)) await deps.events.remove(e.eventId);
+  for (const e of await copiesOf(deps, group, result.targetRef)) {
+    await removeWithNotice(deps, e, `${group.name}で中止になった`);
+  }
 }
 
 /** F-22：メンバーが退出したら、その人をグループの利用者から外し、仮の予定を削除する */
@@ -457,7 +748,9 @@ export async function handleMemberLeft(deps: Deps, groupId: string, userIds: str
   await deps.users.saveGroup({ ...group, userIds: group.userIds.filter((u) => !userIds.includes(u)) });
   for (const userId of userIds) {
     for (const e of await deps.events.listByUser(userId)) {
-      if (e.status === "tentative" && e.source.groupId === groupId) await deps.events.remove(e.eventId);
+      if (e.status === "tentative" && e.source.groupId === groupId) {
+        await removeWithNotice(deps, e, `${group.name}を抜けた`);
+      }
     }
   }
 }
@@ -479,6 +772,9 @@ export async function handleLeave(deps: Deps, groupId: string): Promise<void> {
 export async function handleUnsend(deps: Deps, messageId: string): Promise<void> {
   const log = messageLog.safeParse(await deps.temp.take(`msg#${messageId}`));
   if (!log.success) return;
-  for (const id of log.data.eventIds) await deps.events.remove(id);
+  for (const id of log.data.eventIds) {
+    const e = await deps.events.get(id);
+    if (e) await removeWithNotice(deps, e, "元の発言が送信取消された");
+  }
   for (const id of log.data.pendingIds) await deps.temp.remove(`pending#${id}`);
 }
