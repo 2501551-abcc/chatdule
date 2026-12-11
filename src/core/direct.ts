@@ -12,6 +12,7 @@ import { findFreeTime } from "./free-time.js";
 import { messages } from "./messages.js";
 import type { Deps } from "./ports.js";
 import { hasScheduleWords } from "./prefilter.js";
+import { parseScheduleQuestion } from "./schedule-question.js";
 import { createPending, liffUri, loadEvents, replyOrPush } from "./schedule.js";
 
 export interface DirectMessage {
@@ -88,6 +89,21 @@ export async function handleDirectMessage(m: DirectMessage, deps: Deps): Promise
     return send(messages.m02Usage(events && settings ? { events, settings } : null));
   }
   if (m.type === "text" && m.text === "予定") return send(messages.m13List(liffUri(deps, "/events")));
+
+  // 1-2．「明日の予定」のように予定を聞かれたら、登録している予定を答える（M-27）
+  const question = m.type === "text" && m.text ? parseScheduleQuestion(m.text, deps.now().date) : null;
+  if (question) {
+    const events = (await loadEvents(deps, userId)).filter((e) => !question.shiftOnly || e.kind === "shift");
+    const days: { date: string; events: ScheduleEvent[] }[] = [];
+    for (let d = question.from; d <= question.to; d = addDays(d, 1)) {
+      const list = events
+        .filter((e) => e.date <= d && d <= (e.endDate ?? e.date))
+        .sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? ""));
+      days.push({ date: d, events: list });
+    }
+    const label = `${question.label}の${question.shiftOnly ? "シフト" : "予定"}`;
+    return send(messages.m27Schedule(label, days, liffUri(deps, "/events")));
+  }
 
   // 2．画像・PDF はシフト表として読む
   if ((m.type === "image" || m.type === "file") && m.messageId) {

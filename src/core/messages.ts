@@ -3,7 +3,7 @@
 // ボタンの data は「pendingId:何番目のボタンか」（postback.ts で読む）。
 import { formatJp, weekdayJp, type ScheduleEvent } from "../shared/index.js";
 import type { FreeTimeResult } from "./free-time.js";
-import { freeTimeCard, withCard } from "./cards.js";
+import { freeTimeCard, scheduleCard, withCard } from "./cards.js";
 import { bandText, clashBand, clashCard } from "./clash-card.js";
 import type { OutgoingMessage } from "./ports.js";
 import { usageCarousel, type UsageLinks } from "./usage-card.js";
@@ -72,16 +72,41 @@ export const messages = {
     flex: usageCarousel(links),
   }),
   /** M-03 予定の確認 */
-  m03Confirm: (e: When & Pick<ScheduleEvent, "place">, pendingId: string): OutgoingMessage => ({
-    ...withCard(
+  m03Confirm: (
+    e: When & Pick<ScheduleEvent, "place" | "title" | "endTime">,
+    pendingId: string,
+  ): OutgoingMessage =>
+    withCard(
       {
         text: e.place ? `${whenText(e)} ${e.place}で合ってる？` : `${whenText(e)}で合ってる？`,
         quickReply: buttons(pendingId, ["はい", "いいえ"]),
       },
       "この予定で合ってる？",
-      [whenText(e), ...(e.place ? [`場所：${e.place}`] : [])],
+      // カードには予定の名前と、終わりの時刻まで出す（文章は仕様書の M-03 のまま）
+      [
+        e.title,
+        e.startTime && !(e.endDate && e.endDate !== e.date)
+          ? `${formatJp(e.date)} ${spanText(e)}`
+          : whenText(e),
+        ...(e.place ? [`場所：${e.place}`] : []),
+      ],
     ),
-  }),
+  /**
+   * M-27 予定を聞かれたときの答え（「明日の予定」など。仕様書にない。2026/12/11 リーダー確認済み）。
+   * days はその期間の日付と、その日の予定。
+   */
+  m27Schedule: (
+    label: string,
+    days: { date: string; events: ScheduleEvent[] }[],
+    listUri: string | null,
+  ): OutgoingMessage => {
+    const lines = days.flatMap((d) =>
+      d.events.length === 0 ? [] : d.events.map((e) => `${formatJp(d.date)} ${spanText(e)} ${e.title}`),
+    );
+    const text = lines.length > 0 ? `【${label}】\n${lines.join("\n")}` : `${label}はありません。`;
+    const quickReply = listUri ? [{ label: "予定一覧を開く", uri: listUri }] : undefined;
+    return { text, quickReply, flex: scheduleCard(label, days, quickReply ?? []), buttonsInCard: true };
+  },
   /** M-04 登録完了 */
   m04Saved: (e: When & Pick<ScheduleEvent, "title">): OutgoingMessage => ({
     text: `${whenText(e)} ${e.title}を登録しました。`,
