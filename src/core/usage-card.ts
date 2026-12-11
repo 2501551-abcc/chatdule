@@ -1,5 +1,6 @@
 // 「使い方」のカード（Flex Message のカルーセル）。横にスライドして一通りの使い方を見せる。担当：E
 // 仕様書の M-02 は文章だけだが、見やすくするためカードにする（2026/12/11 リーダー確認済み）。
+import { flexAction } from "./cards.js";
 import type { FlexContainer, MessageAction } from "./ports.js";
 
 const GREEN = "#06C755";
@@ -92,7 +93,7 @@ function bubble(card: UsageCard, index: number, total: number): FlexContainer {
               style: "primary",
               color: GREEN,
               height: "sm",
-              action: toAction(card.button),
+              action: flexAction(card.button),
             },
           ],
         },
@@ -133,14 +134,6 @@ function bubble(card: UsageCard, index: number, total: number): FlexContainer {
     },
     ...footer,
   };
-}
-
-/** Flex Message のボタンの形（ラベルは20文字まで） */
-function toAction(q: MessageAction): Record<string, unknown> {
-  const label = q.label.slice(0, 20);
-  if ("uri" in q) return { type: "uri", label, uri: q.uri };
-  if ("text" in q) return { type: "message", label, text: q.text };
-  return { type: "postback", label, data: q.data, displayText: label };
 }
 
 export function usageCarousel(links: UsageLinks | null): FlexContainer {

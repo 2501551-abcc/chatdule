@@ -3,6 +3,7 @@
 // ボタンの data は「pendingId:何番目のボタンか」（postback.ts で読む）。
 import { formatJp, weekdayJp, type ScheduleEvent } from "../shared/index.js";
 import type { FreeTimeResult } from "./free-time.js";
+import { freeTimeCard, withCard } from "./cards.js";
 import { bandText, clashBand, clashCard } from "./clash-card.js";
 import type { OutgoingMessage } from "./ports.js";
 import { usageCarousel, type UsageLinks } from "./usage-card.js";
@@ -72,8 +73,14 @@ export const messages = {
   }),
   /** M-03 予定の確認 */
   m03Confirm: (e: When & Pick<ScheduleEvent, "place">, pendingId: string): OutgoingMessage => ({
-    text: e.place ? `${whenText(e)} ${e.place}で合ってる？` : `${whenText(e)}で合ってる？`,
-    quickReply: buttons(pendingId, ["はい", "いいえ"]),
+    ...withCard(
+      {
+        text: e.place ? `${whenText(e)} ${e.place}で合ってる？` : `${whenText(e)}で合ってる？`,
+        quickReply: buttons(pendingId, ["はい", "いいえ"]),
+      },
+      "この予定で合ってる？",
+      [whenText(e), ...(e.place ? [`場所：${e.place}`] : [])],
+    ),
   }),
   /** M-04 登録完了 */
   m04Saved: (e: When & Pick<ScheduleEvent, "title">): OutgoingMessage => ({
@@ -111,7 +118,9 @@ export const messages = {
         band,
         note: band && first ? `${bandText(band)} に${first.title}と重なっています` : head,
         extra: proposal ? `調整案：${proposal}` : null,
+        buttons: draftsButton ? [draftsButton] : [],
       }),
+      buttonsInCard: true,
     };
   },
   /** M-07 予定が見つからない */
@@ -130,7 +139,15 @@ export const messages = {
     if (parts.length === 0) return messages.m09NoFreeTime(label);
     if (result.tentativeCount > 0) notes.push(`仮の予定${result.tentativeCount}件あり`);
     const text = `【${label}の空き時間】${parts.join("、")}`;
-    return { text: notes.length > 0 ? `${text}\n（${notes.join("。")}）` : text };
+    return {
+      text: notes.length > 0 ? `${text}\n（${notes.join("。")}）` : text,
+      // 終わり未定の予定は日ごとの行に出すので、下の注意には仮の予定の件数だけ出す
+      flex: freeTimeCard(
+        label,
+        result,
+        result.tentativeCount > 0 ? [`仮の予定${result.tentativeCount}件あり`] : [],
+      ),
+    };
   },
   /** M-09 空き時間なし */
   m09NoFreeTime: (label: string): OutgoingMessage => ({ text: `${label}に空いている時間はありません。` }),
@@ -166,37 +183,70 @@ export const messages = {
     a: ScheduleEvent,
     b: ScheduleEvent,
     pendingId: string,
-  ): OutgoingMessage => ({
-    text: `${groupName}で${whenText(a)}の${a.title}が話されています。参加する場合、${b.title}（${spanText(b)}）とかぶります。`,
-    quickReply: buttons(pendingId, ["参加する", "参加しない"]),
-  }),
+  ): OutgoingMessage => {
+    const quickReply = buttons(pendingId, ["参加する", "参加しない"]);
+    const band = clashBand("certain", a, b);
+    return {
+      text: `${groupName}で${whenText(a)}の${a.title}が話されています。参加する場合、${b.title}（${spanText(b)}）とかぶります。`,
+      quickReply,
+      flex: clashCard({
+        tone: "certain",
+        title: `${groupName}の誘いとかぶります`,
+        newEvent: a,
+        existing: [b],
+        band,
+        note: band
+          ? `参加すると ${bandText(band)} に${b.title}と重なります`
+          : `参加すると${b.title}とかぶります`,
+        buttons: quickReply,
+      }),
+      buttonsInCard: true,
+    };
+  },
   /** M-16 シフト表の確認 */
-  m16Shifts: (events: ScheduleEvent[], pendingId: string): OutgoingMessage => ({
-    text:
-      `シフト表から${events.length}件のシフトを読み取りました。\n` +
-      events.map((e) => `${formatJp(e.date)} ${spanText(e)}`).join("\n"),
-    quickReply: buttons(pendingId, ["登録する", "やめる"]),
-  }),
+  m16Shifts: (events: ScheduleEvent[], pendingId: string): OutgoingMessage => {
+    const lines = events.map((e) => `${formatJp(e.date)} ${spanText(e)}`);
+    return withCard(
+      {
+        text: `シフト表から${events.length}件のシフトを読み取りました。\n` + lines.join("\n"),
+        quickReply: buttons(pendingId, ["登録する", "やめる"]),
+      },
+      `シフトを${events.length}件読み取りました`,
+      lines,
+    );
+  },
   /** M-16（見つからない場合） */
   m16NotFound: (name: string, settingsUri: string | null): OutgoingMessage => ({
     text: `シフト表から${name}さんのシフトが見つかりませんでした。設定した名前を確認してください。`,
     quickReply: settingsUri ? [{ label: "設定を開く", uri: settingsUri }] : undefined,
   }),
   /** M-17 交代の確認（引き受け） */
-  m17SwapConfirm: (groupName: string, e: ScheduleEvent, pendingId: string): OutgoingMessage => ({
-    text: `${groupName}で${formatJp(e.date)}のシフト交代が話されています。あなたが${formatJp(e.date)}${spanText(e)}に入る、で合っていますか？`,
-    quickReply: buttons(pendingId, ["はい", "いいえ"]),
-  }),
+  m17SwapConfirm: (groupName: string, e: ScheduleEvent, pendingId: string): OutgoingMessage =>
+    withCard(
+      {
+        text: `${groupName}で${formatJp(e.date)}のシフト交代が話されています。あなたが${formatJp(e.date)}${spanText(e)}に入る、で合っていますか？`,
+        quickReply: buttons(pendingId, ["はい", "いいえ"]),
+      },
+      "シフト交代の確認",
+    ),
   /** M-18 バイト先の選択 */
-  m18ChooseWorkplace: (names: string[], pendingId: string): OutgoingMessage => ({
-    text: "どのバイト先のシフト表ですか？",
-    quickReply: buttons(pendingId, names),
-  }),
+  m18ChooseWorkplace: (names: string[], pendingId: string): OutgoingMessage =>
+    withCard(
+      {
+        text: "どのバイト先のシフト表ですか？",
+        quickReply: buttons(pendingId, names),
+      },
+      "バイト先の選択",
+    ),
   /** M-19 交代の確認（依頼側） */
-  m19RemoveShift: (groupName: string, e: ScheduleEvent, pendingId: string): OutgoingMessage => ({
-    text: `${groupName}で、あなたの${formatJp(e.date)}${spanText(e)}のシフトの交代が決まったようです。このシフトを外しますか？`,
-    quickReply: buttons(pendingId, ["外す", "外さない"]),
-  }),
+  m19RemoveShift: (groupName: string, e: ScheduleEvent, pendingId: string): OutgoingMessage =>
+    withCard(
+      {
+        text: `${groupName}で、あなたの${formatJp(e.date)}${spanText(e)}のシフトの交代が決まったようです。このシフトを外しますか？`,
+        quickReply: buttons(pendingId, ["外す", "外さない"]),
+      },
+      "シフトを外しますか？",
+    ),
   /** M-20 送り直しの案内 */
   m20Retry: (): OutgoingMessage => ({
     text: "登録しませんでした。日付がずれていた場合は「11/21 11時 天神」のように日付を入れて送ってください。",
@@ -257,10 +307,14 @@ export const messages = {
       .join("\n\n"),
   }),
   /** M-24 同じ予定の確認 */
-  m24Same: (a: ScheduleEvent, b: ScheduleEvent, pendingId: string): OutgoingMessage => ({
-    text: `${whenText(a)}の${a.title}と${b.title}は同じ予定ですか？`,
-    quickReply: buttons(pendingId, ["同じ", "別の予定"]),
-  }),
+  m24Same: (a: ScheduleEvent, b: ScheduleEvent, pendingId: string): OutgoingMessage =>
+    withCard(
+      {
+        text: `${whenText(a)}の${a.title}と${b.title}は同じ予定ですか？`,
+        quickReply: buttons(pendingId, ["同じ", "別の予定"]),
+      },
+      "同じ予定の確認",
+    ),
   /** M-25 交代の転送のお願い */
   m25SwapForward: (groupName: string, manualUri: string | null): OutgoingMessage => ({
     text:
@@ -284,10 +338,17 @@ export const messages = {
     replyText: string,
     events: ScheduleEvent[],
     pendingId: string,
-  ): OutgoingMessage => ({
-    text: `${groupName}で「${replyText}」と送りましたね。どの予定に参加しますか？`,
-    quickReply: buttons(pendingId, [...events.map((e) => `${formatJp(e.date)} ${e.title}`), "どれでもない"]),
-  }),
+  ): OutgoingMessage =>
+    withCard(
+      {
+        text: `${groupName}で「${replyText}」と送りましたね。どの予定に参加しますか？`,
+        quickReply: buttons(pendingId, [
+          ...events.map((e) => `${formatJp(e.date)} ${e.title}`),
+          "どれでもない",
+        ]),
+      },
+      "どの予定に参加しますか？",
+    ),
   /** ［文面を見る］を LIFF なしで押したとき：文面をそのまま出す（長押しでコピーして送ってもらう） */
   draftsAsText: (drafts: string[]): OutgoingMessage[] => drafts.slice(0, 5).map((d) => ({ text: d })),
 };

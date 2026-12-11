@@ -60,6 +60,29 @@ describe("④ 画面用", () => {
     expect(res.events.map((e) => [e.eventId, e.from])).toEqual([["a", "1対1のトーク"]]);
   });
 
+  it("from を付けると、その日からの予定（過ぎた予定も）を返す（カレンダー表示用）", async () => {
+    const t = createTestDeps({
+      events: [
+        makeEvent({ eventId: "a", userId: "U1", date: "2026-11-21" }),
+        makeEvent({ eventId: "b", userId: "U1", date: "2026-11-01" }),
+      ],
+    });
+    const res = (
+      await handleApi(
+        {
+          method: "GET",
+          path: "/events",
+          body: null,
+          userId: "U1",
+          calendarBase: base,
+          query: { from: "2026-10-01" },
+        },
+        t.deps,
+      )
+    ).body as { events: { eventId: string }[] };
+    expect(res.events.map((e) => e.eventId)).toEqual(["b", "a"]);
+  });
+
   it("仮の予定を画面から確定できる", async () => {
     const t = createTestDeps({
       events: [makeEvent({ eventId: "a", userId: "U1", status: "tentative", date: "2026-11-21" })],

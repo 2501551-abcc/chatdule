@@ -86,6 +86,8 @@ export interface OutgoingMessage {
   text: string;
   quickReply?: MessageAction[];
   flex?: FlexContainer;
+  /** ボタンをカードの中に置いた（カードを送れたときは quickReply を出さない） */
+  buttonsInCard?: boolean;
 }
 
 export interface Messenger {

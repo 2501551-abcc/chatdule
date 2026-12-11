@@ -18,7 +18,7 @@ export function toLineMessage(m: OutgoingMessage): Record<string, unknown> {
   const message: Record<string, unknown> = m.flex
     ? { type: "flex", altText: m.text.slice(0, 400), contents: m.flex }
     : { type: "text", text: m.text };
-  if (m.quickReply && m.quickReply.length > 0) {
+  if (m.quickReply && m.quickReply.length > 0 && !(m.flex && m.buttonsInCard)) {
     message.quickReply = {
       items: m.quickReply.slice(0, 13).map((q) => ({ type: "action", action: toLineAction(q) })),
     };

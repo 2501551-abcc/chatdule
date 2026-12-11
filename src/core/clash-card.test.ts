@@ -74,3 +74,23 @@ describe("かぶりのカード", () => {
     );
   });
 });
+
+describe("ボタンをカードの中に置く", () => {
+  it("予定の確認（M-03）はカードの中に［はい］［いいえ］を置き、カードを送れたら quickReply を出さない", async () => {
+    const { toLineMessage } = await import("../adapters/line-messenger.js");
+    const m = messages.m03Confirm(shift, "p1");
+    expect(m.buttonsInCard).toBe(true);
+    expect(JSON.stringify(m.flex)).toContain('"data":"p1:0"');
+    expect(toLineMessage(m).quickReply).toBeUndefined();
+    // カードが断られて文章で送り直すときは、ボタンを quickReply で出す
+    expect(toLineMessage({ ...m, flex: undefined }).quickReply).toBeDefined();
+  });
+
+  it("グループの誘いのかぶり（M-14）は図のカードに［参加する］［参加しない］を置く", () => {
+    const party = makeEvent({ title: "カラオケ", date: "2026-12-19", startTime: "20:00", endTime: "23:00" });
+    const m = messages.m14Tentative("花音", party, shift, "p2");
+    const card = JSON.stringify(m.flex);
+    expect(card).toContain("新規の予定");
+    expect(card).toContain("参加しない");
+  });
+});

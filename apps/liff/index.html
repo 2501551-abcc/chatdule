@@ -132,9 +132,9 @@
         return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10);
       };
       // 何日にもまたがる予定（endDate あり）は、その日ぜんぶに出す
-      const byDay = () => {
+      const byDay = (list = events) => {
         const days = {};
-        for (const e of events) {
+        for (const e of list) {
           for (let d = e.date, i = 0; d <= (e.endDate ?? e.date) && i < 62; d = addDays(d, 1), i++) (days[d] ??= []).push(e);
         }
         for (const list of Object.values(days)) list.sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? ""));
@@ -185,14 +185,15 @@
       }
       async function showEvents() {
         $("#app").innerHTML = '<p class="msg">読み込み中…</p>';
-        events = (await api("GET", "/events")).events;
+        // 過去の予定もカレンダーで見られるように、半年前から取ってくる（リストは今日から）
+        events = (await api("GET", `/events?from=${addDays(todayJst(), -183)}`)).events;
         renderEvents();
       }
       function renderEvents() {
         const days = byDay();
         $("#app").innerHTML =
           `<div class="seg"><button data-view="calendar" class="${view === "calendar" ? "on" : ""}">カレンダー</button><button data-view="list" class="${view === "list" ? "on" : ""}">リスト</button></div>` +
-          (view === "calendar" ? calendarHtml(days) : listHtml(days)) +
+          (view === "calendar" ? calendarHtml(days) : listHtml(byDay(events.filter((e) => (e.endDate ?? e.date) >= todayJst())))) +
           '<h2>設定</h2><div class="card"><a class="link" href="#" id="toSettings">購読URL・バイト先の設定を開く</a></div>' +
           '<div class="bar"><button class="wide" id="addBtn">＋ 予定を追加</button></div>';
         document.querySelectorAll("[data-view]").forEach(

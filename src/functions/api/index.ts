@@ -14,6 +14,7 @@ export interface HttpEvent {
   body?: string | null;
   isBase64Encoded?: boolean;
   headers: Record<string, string | undefined>;
+  queryStringParameters?: Record<string, string | undefined>;
   requestContext: { http: { method: string } };
 }
 
@@ -64,7 +65,14 @@ export async function route(event: HttpEvent, d: ApiDeps): Promise<HttpResult> {
   }
   const host = event.headers.host ?? "";
   const res = await handleApi(
-    { method, path: path.slice(4), body, userId, calendarBase: `https://${host}/calendar/` },
+    {
+      method,
+      path: path.slice(4),
+      body,
+      userId,
+      calendarBase: `https://${host}/calendar/`,
+      query: event.queryStringParameters ?? {},
+    },
     d.deps,
   );
   return json(res.status, res.body);

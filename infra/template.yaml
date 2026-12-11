@@ -24,6 +24,13 @@ Parameters:
     Type: String
     Default: ""
     Description: LIFF を作った LINE ログインチャネルのチャネル ID（ID トークンの確認に使う）
+  AlarmEmail:
+    Type: String
+    Default: ""
+    Description: 失敗のお知らせを受け取るメールアドレス。空ならメールの登録をしない（SNS の画面からあとで足せる）
+
+Conditions:
+  HasAlarmEmail: !Not [!Equals [!Ref AlarmEmail, ""]]
 
 Globals:
   Function:
@@ -195,6 +202,83 @@ Resources:
         - { AttributeName: webhookEventId, KeyType: HASH }
       TimeToLiveSpecification: { AttributeName: expiresAt, Enabled: true }
 
+  # ---- 失敗のお知らせ（DLQ にたまった・Lambda がエラーを出した）----
+  # メールは AlarmEmail に入れるか、SNS の画面で AlarmTopic に登録する（届いた確認メールのリンクを押す）
+  AlarmTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: chatdule のお知らせ
+
+  AlarmEmailSubscription:
+    Type: AWS::SNS::Subscription
+    Condition: HasAlarmEmail
+    Properties:
+      TopicArn: !Ref AlarmTopic
+      Protocol: email
+      Endpoint: !Ref AlarmEmail
+
+  # 処理に3回失敗したイベントが1件でも入ったら知らせる
+  DeadLetterAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: 処理に3回失敗したイベントが DLQ に入りました。ProcessorFunction のログを見てください
+      Namespace: AWS/SQS
+      MetricName: ApproximateNumberOfMessagesVisible
+      Dimensions: [{ Name: QueueName, Value: !GetAtt DeadLetterQueue.QueueName }]
+      Statistic: Maximum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  # 受付・処理・画面用の Lambda がエラーを出したら知らせる（5分で1回以上）
+  ReceiverErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: ① 受付 Lambda がエラーを出しました（LINE からの通知を受け取れていないかも）
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref ReceiverFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  ProcessorErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: ② 処理 Lambda がエラーを出しました（返事が届いていないかも）
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref ProcessorFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
+  ApiErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: ④ 画面用 Lambda がエラーを出しました（LIFF の画面が開けないかも）
+      Namespace: AWS/Lambda
+      MetricName: Errors
+      Dimensions: [{ Name: FunctionName, Value: !Ref ApiFunction }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlarmTopic]
+
 Outputs:
   WebhookUrl:
     Description: LINE Developers の「Webhook URL」に入れる
@@ -208,3 +292,6 @@ Outputs:
   DeadLetterQueueUrl:
     Description: 処理に3回失敗したイベントが入る列
     Value: !Ref DeadLetterQueue
+  AlarmTopicArn:
+    Description: 失敗のお知らせの送り先（SNS）。メールを足すときはこのトピックに登録する
+    Value: !Ref AlarmTopic

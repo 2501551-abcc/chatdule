@@ -4,7 +4,8 @@
 // 仕様書の M-06・M-22 は文章だけだが、図で見せるためカードにする（2026/12/11 リーダー確認済み）。
 import { diffDays, formatJp, fromMinutes, toMinutes, type ScheduleEvent } from "../shared/index.js";
 import { defaultConfig } from "./config.js";
-import type { FlexContainer } from "./ports.js";
+import { flexFooter } from "./cards.js";
+import type { FlexContainer, MessageAction } from "./ports.js";
 
 export type ClashTone = "certain" | "shortGap" | "maybe";
 
@@ -81,6 +82,8 @@ export interface ClashCardInput {
   note: string;
   /** 調整案など、下に足す文 */
   extra?: string | null;
+  /** カードの下に置くボタン */
+  buttons?: MessageAction[];
 }
 
 /** 帯で示す時間を、2つの予定から決める */
@@ -114,6 +117,7 @@ export function bandText(band: { from: number; to: number }): string {
 }
 
 export function clashCard(input: ClashCardInput): FlexContainer {
+  const footer = flexFooter(input.buttons ?? []);
   const tone = TONE[input.tone];
   const base = input.newEvent.date;
   const all = [input.newEvent, ...input.existing];
@@ -268,5 +272,6 @@ export function clashCard(input: ClashCardInput): FlexContainer {
       ],
     },
     body: { type: "box", layout: "vertical", spacing: "md", contents: [laneHead, timeline, note, ...extra] },
+    ...(footer ? { footer } : {}),
   };
 }
