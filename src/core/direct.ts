@@ -14,6 +14,7 @@ import { messages } from "./messages.js";
 import type { Deps } from "./ports.js";
 import { hasScheduleWords } from "./prefilter.js";
 import { parseScheduleQuestion } from "./schedule-question.js";
+import { readMessage } from "./read.js";
 import { createPending, liffUri, loadEvents, replyOrPush } from "./schedule.js";
 
 export interface DirectMessage {
@@ -131,7 +132,7 @@ export async function handleDirectMessage(m: DirectMessage, deps: Deps): Promise
   const today = deps.now().date;
   let result;
   try {
-    result = await deps.ai.readMessage({ text: m.text, today, upcomingEvents: [] });
+    result = await readMessage(deps, { text: m.text, today, upcomingEvents: [] });
   } catch (e) {
     console.error("AI の読み取りに失敗しました", e instanceof Error ? e.name : "unknown");
     return send(messages.m11Error());
@@ -209,7 +210,7 @@ async function handleSwapForward(deps: Deps, m: DirectMessage, wait: SwapForward
   const send = (...ms: Parameters<typeof replyOrPush>[3]) => replyOrPush(deps, m.replyToken, m.userId, ms);
   let result;
   try {
-    result = await deps.ai.readMessage({ text: m.text ?? "", today: deps.now().date, upcomingEvents: [] });
+    result = await readMessage(deps, { text: m.text ?? "", today: deps.now().date, upcomingEvents: [] });
   } catch (e) {
     console.error("AI の読み取りに失敗しました", e instanceof Error ? e.name : "unknown");
     return send(messages.m11Error());

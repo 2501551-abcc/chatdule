@@ -22,6 +22,7 @@ import { messages } from "./messages.js";
 import type { Deps, OutgoingMessage } from "./ports.js";
 import { hasScheduleWords, isSwapAccept, readJoinReply } from "./prefilter.js";
 import { proposalLines } from "./proposal.js";
+import { readMessage } from "./read.js";
 import { createPending, liffUri, loadEvents, saveAndCheck } from "./schedule.js";
 
 export interface GroupMessage {
@@ -180,7 +181,7 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
   const today = deps.now().date;
   let result: AiReadResult;
   try {
-    result = await deps.ai.readMessage({
+    result = await readMessage(deps, {
       text: m.text,
       today,
       upcomingEvents: await groupContext(deps, group),
@@ -282,7 +283,7 @@ async function openInvite(
   const today = deps.now().date;
   let result: AiReadResult;
   try {
-    result = await deps.ai.readMessage({
+    result = await readMessage(deps, {
       text: m.text,
       today,
       upcomingEvents: await groupContext(deps, group),
@@ -636,7 +637,7 @@ export async function handleGroupEdit(m: GroupMessage, deps: Deps): Promise<void
   if (!hasScheduleWords(m.text)) return removeAll();
   let result: AiReadResult;
   try {
-    result = await deps.ai.readMessage({
+    result = await readMessage(deps, {
       text: m.text,
       today: deps.now().date,
       upcomingEvents: await groupContext(deps, group),
