@@ -9,10 +9,12 @@ import {
   groupInfo,
   groupInvite,
   messageLog,
+  openProposal,
   swapWatch,
   type AiContextEvent,
   type AiReadResult,
   type GroupInfo,
+  type OpenProposal,
   type ScheduleEvent,
   type SwapWatch,
 } from "../shared/index.js";
@@ -171,7 +173,10 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
   // ① 交代の依頼の後の5件：引き受ける言葉（AI には渡さない）
   const swapHandled = await watchSwaps(deps, group, m);
 
-  // ② 仮の予定がある人の、参加する／しない返事（AI には渡さない）
+  // ② 日時の提案への同意（「おk」など。AI には渡さない）で、予定が決まったとする（v1.17）
+  if (await agreeToProposal(deps, group, m)) return;
+
+  // ③ 仮の予定がある人の、参加する／しない返事（AI には渡さない）
   if (speakerId && (await handleJoinReply(deps, group, speakerId, m))) return;
   if (swapHandled) return;
 
@@ -196,6 +201,7 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
     case "planDecided":
       return registerDecided(deps, group, speakerId, m, result);
     case "planProposed":
+      await rememberProposal(deps, group, m, result);
       return notifyProposal(deps, group, speakerId, result, false);
     case "swapRequest":
       await openSwapWatch(deps, group, speakerId, m, result);
@@ -215,8 +221,10 @@ async function registerDecided(
   deps: Deps,
   group: GroupInfo,
   speakerId: string | null,
-  m: GroupMessage,
+  m: Pick<GroupMessage, "messageId">,
   result: AiReadResult,
+  /** 確定の予定にする人（言い出した人のほか、提案に同意した人など） */
+  confirmedIds: (string | null)[] = [speakerId],
 ): Promise<void> {
   const members = await membersUsingBot(deps, group);
   const eventIds: string[] = [];
@@ -234,7 +242,7 @@ async function registerDecided(
         userId,
         title: found.title,
         kind: found.kind,
-        status: userId === speakerId ? "confirmed" : "tentative",
+        status: confirmedIds.includes(userId) ? "confirmed" : "tentative",
         date: found.date,
         startTime: found.startTime,
         endTime: found.endTime,
@@ -397,6 +405,67 @@ export async function handleGroupPostback(
 }
 
 /** F-23：提案の段階のお知らせ。同じ提案（同じ日時）には1回だけ。候補が複数なら1通にまとめる */
+const PROPOSAL_WAIT_MESSAGES = 5;
+
+/** 日時の提案を覚えておく（同意の返事を待つ。v1.17） */
+async function rememberProposal(
+  deps: Deps,
+  group: GroupInfo,
+  m: GroupMessage,
+  result: AiReadResult,
+): Promise<void> {
+  const events = result.events.filter((e) => e.date && e.kind !== "shift");
+  if (events.length === 0) return;
+  const value: OpenProposal = {
+    messageId: m.messageId ?? null,
+    proposerLineId: m.userId ?? null,
+    events,
+    remaining: PROPOSAL_WAIT_MESSAGES,
+  };
+  await deps.temp.put(`openProposal#${group.groupId}`, value, 24 * 60 * 60);
+}
+
+/**
+ * 提案の後の5件で、提案した人以外が同意（「おk」「いいよ」など）したら、予定が決まったとして登録する（v1.17）。
+ * 提案した人と同意した人は確定、ほかの利用者は仮の予定（M-28）。その後の「OK」は参加の返事として扱う。
+ */
+async function agreeToProposal(deps: Deps, group: GroupInfo, m: GroupMessage): Promise<boolean> {
+  const key = `openProposal#${group.groupId}`;
+  const raw = await deps.temp.get(key);
+  if (!raw) return false;
+  const parsed = openProposal.safeParse(raw);
+  if (!parsed.success) {
+    await deps.temp.remove(key);
+    return false;
+  }
+  const p = parsed.data;
+  // 別の発言へのリプライは、この提案への返事ではない
+  const aboutThis = !m.quotedMessageId || m.quotedMessageId === p.messageId;
+  const agreed =
+    aboutThis && m.userId !== undefined && m.userId !== p.proposerLineId && readJoinReply(m.text) === "join";
+  if (!agreed) {
+    if (p.remaining <= 1) await deps.temp.remove(key);
+    else await deps.temp.put(key, { ...p, remaining: p.remaining - 1 }, 24 * 60 * 60);
+    return false;
+  }
+  await deps.temp.remove(key);
+  const proposer = p.proposerLineId ? await deps.users.getUser(p.proposerLineId) : null;
+  const proposerId = proposer && !proposer.blocked ? proposer.userId : null;
+  const replier = m.userId ? await deps.users.getUser(m.userId) : null;
+  const replierId = replier && !replier.blocked ? replier.userId : null;
+  const result: AiReadResult = {
+    intent: "planDecided",
+    events: p.events,
+    targetRef: null,
+    freeTimeRange: null,
+  };
+  await registerDecided(deps, group, proposerId, { messageId: p.messageId ?? undefined }, result, [
+    proposerId,
+    replierId,
+  ]);
+  return true;
+}
+
 async function notifyProposal(
   deps: Deps,
   group: GroupInfo,

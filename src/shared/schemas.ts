@@ -286,6 +286,17 @@ export const swapWatch = z.object({
   acceptors: z.array(z.string()),
 });
 
+/** 日時の提案（F-23）の後、ほかの人の同意（「おk」など）を待っている間（v1.17：24時間・5件） */
+export const openProposal = z.object({
+  /** 提案の発言の ID（登録した予定の元の発言にする） */
+  messageId: z.string().nullable(),
+  /** 提案した人の LINE のユーザーID（Bot を使っていない人もいる） */
+  proposerLineId: z.string().nullable(),
+  events: aiReadResult.shape.events,
+  /** あと何件の発言を見るか */
+  remaining: z.number().int(),
+});
+
 /** 交代の転送を頼んで待っている間（F-24：10分） */
 export const swapForwardWait = z.object({
   groupId: z.string(),
@@ -315,3 +326,4 @@ export type MessageLog = z.infer<typeof messageLog>;
 export type SwapWatch = z.infer<typeof swapWatch>;
 export type SwapForwardWait = z.infer<typeof swapForwardWait>;
 export type GroupInvite = z.infer<typeof groupInvite>;
+export type OpenProposal = z.infer<typeof openProposal>;

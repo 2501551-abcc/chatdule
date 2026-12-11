@@ -215,6 +215,45 @@ describe("提案の段階のお知らせ（F-23）", () => {
   });
 });
 
+describe("提案への同意で予定が決まる（v1.17）", () => {
+  const proposal = readResult("planProposed", [
+    { title: "カラオケ", date: "2026-11-21", startTime: "18:00" },
+  ]);
+  const status = (t: Awaited<ReturnType<typeof setup>>) =>
+    Object.fromEntries(t.events.all().map((e) => [e.userId, e.status]));
+
+  it("提案した人以外が「おk」と返したら、提案した人と返した人は確定、ほかの利用者は仮の予定", async () => {
+    const t = await setup({ "土曜18時からカラオケどう？": proposal });
+    await t.addUser("U3");
+    t.messenger.members.add(`${G}#U3`);
+    await handleGroupText(say("U3", "やあ", "m01"), t.deps);
+    await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m1"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+    await handleGroupText(say("U2", "おk", "m2"), t.deps);
+    expect(status(t)).toEqual({ U1: "confirmed", U2: "confirmed", U3: "tentative" });
+    expect(t.events.all()[0]?.source.messageId).toBe("m1");
+    // その後の「いいよ」は参加の返事として、仮の予定を確定する
+    await handleGroupText(say("U3", "いいよ", "m3"), t.deps);
+    expect(status(t)).toEqual({ U1: "confirmed", U2: "confirmed", U3: "confirmed" });
+  });
+
+  it("Bot を使っていない人の同意でも決まる（提案した人は確定、ほかの利用者は仮の予定）", async () => {
+    const t = await setup({ "土曜18時からカラオケどう？": proposal });
+    await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m1"), t.deps);
+    await handleGroupText(say("X9", "いいね", "m2"), t.deps);
+    expect(status(t)).toEqual({ U1: "confirmed", U2: "tentative" });
+  });
+
+  it("提案した本人の「OK」や、5件を過ぎてからの同意では決めない", async () => {
+    const t = await setup({ "土曜18時からカラオケどう？": proposal });
+    await handleGroupText(say("U1", "土曜18時からカラオケどう？", "m1"), t.deps);
+    await handleGroupText(say("U1", "OK?", "m2"), t.deps);
+    for (const n of [3, 4, 5, 6]) await handleGroupText(say("U2", "へー", `m${n}`), t.deps);
+    await handleGroupText(say("U2", "おk", "m7"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+  });
+});
+
 describe("交代（F-05・F-24）", () => {
   const shiftU1 = makeEvent({
     eventId: "s1",
