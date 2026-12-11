@@ -3,6 +3,7 @@
 // ボタンの data は「pendingId:何番目のボタンか」（postback.ts で読む）。
 import { formatJp, weekdayJp, type ScheduleEvent } from "../shared/index.js";
 import type { FreeTimeResult } from "./free-time.js";
+import { bandText, clashBand, clashCard } from "./clash-card.js";
 import type { OutgoingMessage } from "./ports.js";
 import { usageCarousel, type UsageLinks } from "./usage-card.js";
 
@@ -24,6 +25,17 @@ export function spanText(e: Span): string {
   if (e.startTime) return e.endTime ? `${e.startTime}〜${e.endTime}` : `${e.startTime}〜（終わり未定）`;
   if (e.vagueTime) return VAGUE_JP[e.vagueTime];
   return "終日";
+}
+
+/** 「かぶるかも」になった理由（時刻なし・あいまい・終わり未定）。分からなければ null */
+function maybeReason(a: ScheduleEvent, b: ScheduleEvent): string | null {
+  for (const e of [b, a]) {
+    if (!e.startTime && !e.vagueTime) return `「${e.title}」の時刻が分からないため、かぶるか判断できません`;
+    if (!e.startTime && e.vagueTime)
+      return `「${e.title}」が「${VAGUE_JP[e.vagueTime]}」で時刻がはっきりしないため、かぶるか判断できません`;
+    if (e.startTime && !e.endTime) return `「${e.title}」の終わりが未定のため、かぶるか判断できません`;
+  }
+  return null;
 }
 
 /** 2つ（はい・いいえ など）のボタン */
@@ -85,9 +97,21 @@ export const messages = {
   ): OutgoingMessage => {
     const list = others.map((b) => `${b.title}（${spanText(b)}）`).join("、");
     const head = `${whenText(a)}の${a.title}と、${list}がかぶってます。`;
+    const first = others[0];
+    const band = first ? clashBand("certain", a, first) : null;
     return {
       text: proposal ? `${head}\n\n調整案：${proposal}` : head,
       quickReply: draftsButton ? [draftsButton] : undefined,
+      // 図のカード。左に新規の予定、右に既存の予定を並べ、重なる時間を赤い帯で示す
+      flex: clashCard({
+        tone: "certain",
+        title: "予定がかぶってます",
+        newEvent: a,
+        existing: others,
+        band,
+        note: band && first ? `${bandText(band)} に${first.title}と重なっています` : head,
+        extra: proposal ? `調整案：${proposal}` : null,
+      }),
     };
   },
   /** M-07 予定が見つからない */
@@ -183,13 +207,41 @@ export const messages = {
     quickReply: settingsUri ? [{ label: "設定する", uri: settingsUri }] : undefined,
   }),
   /** M-22 かぶるかも */
-  m22Maybe: (a: ScheduleEvent, b: ScheduleEvent): OutgoingMessage => ({
-    text: `${formatJp(a.date)}の${a.title}（${spanText(a)}）は、${b.title}（${spanText(b)}）とかぶるかもしれません。`,
-  }),
-  /** M-22 間が短い。first が終わってから second まで */
-  m22ShortGap: (first: ScheduleEvent, second: ScheduleEvent, minutes: number): OutgoingMessage => ({
-    text: `${first.title}が終わってから${second.title}まで${minutes}分しかありません。`,
-  }),
+  m22Maybe: (a: ScheduleEvent, b: ScheduleEvent): OutgoingMessage => {
+    const text = `${formatJp(a.date)}の${a.title}（${spanText(a)}）は、${b.title}（${spanText(b)}）とかぶるかもしれません。`;
+    return {
+      text,
+      flex: clashCard({
+        tone: "maybe",
+        title: "かぶるかもしれません",
+        newEvent: a,
+        existing: [b],
+        band: clashBand("maybe", a, b),
+        note: maybeReason(a, b) ?? text,
+      }),
+    };
+  },
+  /** M-22 間が短い。first が終わってから second まで。newIsFirst は first が新規の予定か */
+  m22ShortGap: (
+    first: ScheduleEvent,
+    second: ScheduleEvent,
+    minutes: number,
+    newIsFirst = true,
+  ): OutgoingMessage => {
+    const text = `${first.title}が終わってから${second.title}まで${minutes}分しかありません。`;
+    const [a, b] = newIsFirst ? [first, second] : [second, first];
+    return {
+      text,
+      flex: clashCard({
+        tone: "shortGap",
+        title: `間が${minutes}分しかありません`,
+        newEvent: a,
+        existing: [b],
+        band: clashBand("shortGap", a, b),
+        note: text,
+      }),
+    };
+  },
   /** M-23 提案の段階のお知らせ。lines は「その日は…」などの文（notify.ts で作る） */
   m23Proposal: (
     groupName: string,

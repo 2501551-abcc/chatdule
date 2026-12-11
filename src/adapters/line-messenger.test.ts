@@ -71,3 +71,19 @@ describe("LINE へのメッセージ送信", () => {
     );
   });
 });
+
+describe("カード（Flex）が断られたとき", () => {
+  it("400 なら文章だけで送り直す", async () => {
+    const bodies: unknown[] = [];
+    let n = 0;
+    const fn = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      n++;
+      return new Response("{}", { status: n === 1 ? 400 : 200 });
+    }) as unknown as typeof fetch;
+    const messenger = createLineMessenger("token", fn);
+    await messenger.reply("R1", [{ text: "かぶってます", flex: { type: "bubble" } }]);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual({ replyToken: "R1", messages: [{ type: "text", text: "かぶってます" }] });
+  });
+});

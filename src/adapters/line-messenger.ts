@@ -28,20 +28,31 @@ export function toLineMessage(m: OutgoingMessage): Record<string, unknown> {
 
 export function createLineMessenger(accessToken: string, fetchFn: typeof fetch = fetch): Messenger {
   const auth = { authorization: `Bearer ${accessToken}` };
-  const post = async (path: string, payload: Record<string, unknown>) => {
-    const res = await fetchFn(`${API}/message/${path}`, {
+  const send = (path: string, payload: Record<string, unknown>) =>
+    fetchFn(`${API}/message/${path}`, {
       method: "POST",
       headers: { ...auth, "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
+  // カード（Flex）の形が LINE に断られたら、文章だけで送り直す（お知らせが届かないのを防ぐ）
+  const post = async (path: string, base: Record<string, unknown>, messages: OutgoingMessage[]) => {
+    let res = await send(path, { ...base, messages: messages.map(toLineMessage) });
+    if (res.status === 400 && messages.some((m) => m.flex)) {
+      const detail = await res.text().catch(() => "");
+      console.error("Flex Message が受け付けられませんでした。文章で送り直します", detail.slice(0, 500));
+      res = await send(path, {
+        ...base,
+        messages: messages.map((m) => toLineMessage({ ...m, flex: undefined })),
+      });
+    }
     if (!res.ok) throw new Error(`LINE API エラー: ${path} ${res.status}`);
   };
   return {
     async reply(replyToken, messages) {
-      await post("reply", { replyToken, messages: messages.map(toLineMessage) });
+      await post("reply", { replyToken }, messages);
     },
     async push(userId, messages) {
-      await post("push", { to: userId, messages: messages.map(toLineMessage) });
+      await post("push", { to: userId }, messages);
     },
     async getContent(messageId): Promise<ContentFile> {
       const res = await fetchFn(`${DATA_API}/message/${encodeURIComponent(messageId)}/content`, {
