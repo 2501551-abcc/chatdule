@@ -1,7 +1,7 @@
 // ボタン（postback）が押されたときの処理（仕様書 4-1）。data は「pendingId:何番目のボタンか」。
 import { messages } from "./messages.js";
 import type { Deps, OutgoingMessage } from "./ports.js";
-import { readShiftTable } from "./direct.js";
+import { readShiftTable, withWorkplace } from "./direct.js";
 import { createPending, liffUri, readPending, replyOrPush, saveAndCheck } from "./schedule.js";
 
 export async function handlePostback(
@@ -30,6 +30,19 @@ export async function handlePostback(
       const after = await saveAndCheck(deps, action.event);
       if (after.merged) return send([messages.m04Already(action.event, liffUri(deps, "/events"))]);
       return send(after.plain ? [messages.m04Saved(action.event), ...after.messages] : after.messages);
+    }
+    case "confirmShiftAt": {
+      // M-03c［{バイト先}で登録］…［バイト先なしで登録］［登録しない］
+      const ids = action.workplaceIds;
+      if (choice > ids.length) return send([messages.m05Cancelled()]);
+      let event = action.event;
+      if (choice < ids.length) {
+        const wp = (await deps.users.listWorkplaces(userId)).find((w) => w.workplaceId === ids[choice]);
+        if (wp) event = withWorkplace(event, wp);
+      }
+      const after = await saveAndCheck(deps, event);
+      if (after.merged) return send([messages.m04Already(event, liffUri(deps, "/events"))]);
+      return send(after.plain ? [messages.m04Saved(event), ...after.messages] : after.messages);
     }
     case "confirmShifts": {
       // M-16［登録する］［やめる］
