@@ -13,6 +13,16 @@ const VAGUE_JP = { morning: "朝", noon: "昼", afternoon: "午後", evening: "�
 type When = Pick<ScheduleEvent, "date" | "startTime" | "vagueTime" | "endDate">;
 type Span = Pick<ScheduleEvent, "startTime" | "endTime" | "vagueTime">;
 
+type Saved = When & Pick<ScheduleEvent, "title" | "endTime">;
+
+/** 登録した予定の短い説明。「12/12(土) 18:00〜22:00 バイト」。何日もある予定や時刻なしは whenText のまま */
+function savedText(e: Saved): string {
+  const multiDay = e.endDate !== null && e.endDate !== e.date;
+  const when =
+    e.startTime && e.endTime && !multiDay ? `${formatJp(e.date)} ${e.startTime}〜${e.endTime}` : whenText(e);
+  return `${when} ${e.title}`;
+}
+
 /** 「11/21(土) 11:00」「11/21(土) 夕方」「11/21(土)〜11/23(月)」 */
 export function whenText(e: When): string {
   if (e.startTime) return formatJp(e.date, e.startTime);
@@ -107,13 +117,29 @@ export const messages = {
     const quickReply = listUri ? [{ label: "予定一覧を開く", uri: listUri }] : undefined;
     return { text, quickReply, flex: scheduleCard(label, days, quickReply ?? []), buttonsInCard: true };
   },
-  /** M-04 登録完了 */
-  m04Saved: (e: When & Pick<ScheduleEvent, "title">): OutgoingMessage => ({
-    text: `${whenText(e)} ${e.title}を登録しました。`,
+  /** M-04 登録完了。終わりの時刻まで出す（「12/12(土) 18:00〜22:00 バイト」） */
+  m04Saved: (e: Saved): OutgoingMessage => ({
+    text: `${savedText(e)}を登録しました。`,
   }),
-  /** M-04 をまとめて（シフト表など、何件も登録したとき） */
-  m04SavedMany: (events: (When & Pick<ScheduleEvent, "title">)[]): OutgoingMessage => ({
-    text: events.map((e) => `${whenText(e)} ${e.title}を登録しました。`).join("\n"),
+  /**
+   * M-04 をまとめて（シフト表など、何件も登録したとき）。
+   * already は、まったく同じシフトがもう登録されていたもの（登録し直さない）
+   */
+  m04SavedMany: (events: Saved[], already: Saved[] = []): OutgoingMessage => {
+    const lines = events.map((e) => `${savedText(e)}を登録しました。`);
+    if (already.length > 0) {
+      lines.push(`次の${already.length}件は、もう登録されていたのでそのままにしました。`);
+      lines.push(...already.map((e) => `・${savedText(e)}`));
+    }
+    return { text: lines.join("\n") };
+  },
+  /**
+   * M-04b まったく同じシフトがもう登録されていた（仕様書では、だまって1つにまとめる。
+   * 何も起きなかったように見えるので、登録済みだと知らせる。2026/12/11 リーダー確認済み）
+   */
+  m04Already: (e: Saved, listUri: string | null): OutgoingMessage => ({
+    text: `${savedText(e)}は、もう登録されています。同じ予定なので、新しくは登録しませんでした。`,
+    quickReply: listUri ? [{ label: "予定一覧を開く", uri: listUri }] : undefined,
   }),
   /** M-05 登録の取りやめ */
   m05Cancelled: (): OutgoingMessage => ({ text: "登録しませんでした。" }),
