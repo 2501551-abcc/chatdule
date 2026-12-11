@@ -204,7 +204,19 @@ async function registerDecided(
       };
       const after = await saveAndCheck(deps, event, { groupName: group.name });
       if (!after.merged) eventIds.push(event.eventId);
-      if (after.messages.length > 0) outbox.set(userId, [...(outbox.get(userId) ?? []), ...after.messages]);
+      const out = [...after.messages];
+      // かぶりの通知が出ないときは、登録したことを知らせる（M-28。2026/12/11 リーダー確認済み）
+      if (after.plain && !after.merged) {
+        const id = await createPending(
+          deps,
+          userId,
+          event.status === "tentative"
+            ? { type: "joinTentative", eventId: event.eventId }
+            : { type: "undoGroupEvent", eventId: event.eventId },
+        );
+        out.push(messages.m28GroupSaved(group.name, event, id, liffUri(deps, "/events")));
+      }
+      if (out.length > 0) outbox.set(userId, [...(outbox.get(userId) ?? []), ...out]);
     }
   }
   await logMessage(deps, { messageId: m.messageId, groupId: group.groupId, userId: speakerId, eventIds });

@@ -202,6 +202,8 @@ export const pendingAction = z.discriminatedUnion("type", [
   z.object({ type: z.literal("sameEvent"), keepEventId: z.string(), dropEventId: z.string() }),
   /** M-14 仮の予定のかぶり［参加する］［参加しない］ */
   z.object({ type: z.literal("joinTentative"), eventId: z.string() }),
+  /** M-28 グループから登録したお知らせ［取り消す］ */
+  z.object({ type: z.literal("undoGroupEvent"), eventId: z.string() }),
   /** M-26 参加する予定の選択［予定1］［予定2］…［どれでもない］ */
   z.object({ type: z.literal("chooseJoin"), eventIds: z.array(z.string()) }),
   /** M-06 調整の文面［文面を見る］（LIFF がまだないときは、トークに文面を出す） */
