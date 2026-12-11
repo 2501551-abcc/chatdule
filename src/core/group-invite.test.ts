@@ -52,7 +52,7 @@ describe("メンションでの参加確認（M-29）", () => {
     expect(stripBotMention("@B 明日", [{ index: 0, length: 2, isSelf: false }]).mentionsBot).toBe(false);
   });
 
-  it("グループに参加確認を返し、言い出した人は確定・ほかの人は仮の予定と招待（M-30）", async () => {
+  it("グループに参加確認を返し、言い出した人は確定（M-31で知らせる）・ほかの人は仮の予定と招待（M-30）", async () => {
     const t = await setup();
     const card = t.messenger.sent.find((s) => s.to === "rt")?.message;
     expect(card?.quickReply).toEqual([
@@ -65,7 +65,7 @@ describe("メンションでの参加確認（M-29）", () => {
       "tentative",
       "tentative",
     ]);
-    expect(t.pushedTo("A")).toEqual([]);
+    expect(t.pushedTo("A")).toEqual(["11/19(木) 09:00 天神に集合を予定に追加しました。"]);
     expect(t.pushedTo("D")[0]).toContain("の招待が来ています。参加しますか？");
   });
 

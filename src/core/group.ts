@@ -322,6 +322,9 @@ async function openInvite(
     if (userId !== speakerId && after.plain && !after.merged) {
       const id = await createPending(deps, userId, { type: "joinTentative", eventId: event.eventId });
       await pushTo(deps, userId, [messages.m30Invited(group.name, event, id, liffUri(deps, "/events"))]);
+    } else if (userId === speakerId && after.plain && !after.merged) {
+      // 言い出した人にも、何をしたかを1対1で知らせる（M-31。間が短い・かぶるかもはその後に続ける）
+      await pushTo(deps, userId, [messages.m31Joined(event, liffUri(deps, "/events")), ...after.messages]);
     } else {
       await pushTo(deps, userId, after.messages);
     }

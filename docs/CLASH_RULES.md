@@ -1,4 +1,4 @@
-# かぶりの判定（今の仕組み・仕様書 v1.14）
+# かぶりの判定（今の仕組み・仕様書 v1.16）
 
 画像：`docs/assets/clash-rules-1.png`（判定）・`docs/assets/clash-rules-2.png`（お知らせ）。GitHub ではこのページの図がそのまま表示される。
 
