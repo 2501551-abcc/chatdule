@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#12D16A"/><stop offset="1" stop-color="#04A84A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <!-- カレンダー本体 -->
+  <rect x="232" y="262" width="560" height="520" rx="64" fill="#FFFFFF"/>
+  <path d="M232 326 a64 64 0 0 1 64 -64 h432 a64 64 0 0 1 64 64 v58 h-560 z" fill="#E6FAEE"/>
+  <rect x="356" y="214" width="40" height="108" rx="20" fill="#FFFFFF"/>
+  <rect x="628" y="214" width="40" height="108" rx="20" fill="#FFFFFF"/>
+  <rect x="362" y="232" width="28" height="80" rx="14" fill="#0B8F43"/>
+  <rect x="634" y="232" width="28" height="80" rx="14" fill="#0B8F43"/>
+  <!-- 2つのレーンと区切りの線 -->
+  <rect x="508" y="420" width="8" height="320" rx="4" fill="#06C755"/>
+  <rect x="290" y="430" width="190" height="150" rx="24" fill="#06C755"/>
+  <rect x="544" y="540" width="190" height="180" rx="24" fill="#7FDFA6"/>
+  <!-- チェック -->
+  <circle cx="742" cy="742" r="112" fill="#FFFFFF"/>
+  <circle cx="742" cy="742" r="92" fill="#0B8F43"/>
+  <path d="M694 744 l34 34 l66 -70" fill="none" stroke="#FFFFFF" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
