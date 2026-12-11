@@ -330,7 +330,7 @@ async function acceptSwap(deps: Deps, group: GroupInfo, w: SwapWatch, acceptorId
     // 時刻が分からない：日時が分かる発言を転送してもらう（F-24・M-25）
     await deps.temp.put(
       `swapwait#${acceptorId}`,
-      { groupId: group.groupId, groupName: group.name, requester },
+      { groupId: group.groupId, groupName: group.name, requester, date: date ?? null },
       deps.config.swapForwardSeconds,
     );
     await pushTo(deps, acceptorId, [messages.m25SwapForward(group.name, liffUri(deps, "/events"))]);

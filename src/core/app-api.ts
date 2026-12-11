@@ -2,7 +2,7 @@
 // 本人の確認（LIFF の ID トークンの検証）は functions/api で済ませてから、ここに userId を渡す。
 // ほかの人の予定・バイト先は読み書きできない（userId が違えば 404）。
 import { z } from "zod";
-import { eventInput, workplaceInput, type ScheduleEvent } from "../shared/index.js";
+import { dateString, eventInput, workplaceInput, type ScheduleEvent } from "../shared/index.js";
 import { ensureUser } from "./direct.js";
 import type { Deps } from "./ports.js";
 import { loadEvents, readPending, saveAndCheck } from "./schedule.js";
@@ -15,6 +15,8 @@ export interface ApiRequest {
   userId: string;
   /** 購読URLの頭（https://…/calendar/） */
   calendarBase: string;
+  /** URL の ? より後ろ（例：from=2026-11-01） */
+  query?: Record<string, string | undefined>;
 }
 
 export interface ApiResponse {
@@ -71,7 +73,9 @@ export async function handleApi(req: ApiRequest, deps: Deps): Promise<ApiRespons
       return ok({});
     case "GET /events": {
       const events = await loadEvents(deps, userId);
-      const today = deps.now().date;
+      // from があれば、その日からの予定（過去の予定も見られる。カレンダー表示で使う）。なければ今日から
+      const from = dateString.safeParse(req.query?.from);
+      const today = from.success ? from.data : deps.now().date;
       const names = new Map<string, string>();
       const list = [];
       for (const e of events.filter((x) => (x.endDate ?? x.date) >= today)) {

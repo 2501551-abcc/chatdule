@@ -11,6 +11,23 @@ function recordingFetch(status = 200) {
 }
 
 describe("LINE へのメッセージ送信", () => {
+  it("flex があればカード（Flex Message）で送り、text は通知の文（altText）になる。text のボタンは message にする", async () => {
+    const { fn, calls } = recordingFetch();
+    const messenger = createLineMessenger("token", fn);
+    const flex = { type: "carousel" as const, contents: [] };
+    await messenger.push("U1", [
+      { text: "使い方", flex, quickReply: [{ label: "使い方を見る", text: "使い方" }] },
+    ]);
+    expect(JSON.parse(String(calls[0]?.init.body)).messages[0]).toEqual({
+      type: "flex",
+      altText: "使い方",
+      contents: flex,
+      quickReply: {
+        items: [{ type: "action", action: { type: "message", label: "使い方を見る", text: "使い方" } }],
+      },
+    });
+  });
+
   it("応答メッセージは reply に送り、ボタンは postback にする", async () => {
     const { fn, calls } = recordingFetch();
     const messenger = createLineMessenger("token", fn);
@@ -52,5 +69,21 @@ describe("LINE へのメッセージ送信", () => {
     await expect(createLineMessenger("secret-token", fn).push("U1", [{ text: "x" }])).rejects.toThrow(
       /^LINE API エラー: push 400$/,
     );
+  });
+});
+
+describe("カード（Flex）が断られたとき", () => {
+  it("400 なら文章だけで送り直す", async () => {
+    const bodies: unknown[] = [];
+    let n = 0;
+    const fn = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)));
+      n++;
+      return new Response("{}", { status: n === 1 ? 400 : 200 });
+    }) as unknown as typeof fetch;
+    const messenger = createLineMessenger("token", fn);
+    await messenger.reply("R1", [{ text: "かぶってます", flex: { type: "bubble" } }]);
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]).toEqual({ replyToken: "R1", messages: [{ type: "text", text: "かぶってます" }] });
   });
 });

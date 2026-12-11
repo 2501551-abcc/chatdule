@@ -156,7 +156,7 @@ export async function saveAndCheck(
   for (const c of byKind("maybe")) notes.push(messages.m22Maybe(event, c.with));
   for (const c of byKind("shortGap")) {
     const [first, second] = c.order === "otherFirst" ? [c.with, event] : [event, c.with];
-    notes.push(messages.m22ShortGap(first, second, c.gapMinutes ?? 0));
+    notes.push(messages.m22ShortGap(first, second, c.gapMinutes ?? 0, c.order !== "otherFirst"));
   }
   return { messages: notes, plain: true, merged: false };
 }

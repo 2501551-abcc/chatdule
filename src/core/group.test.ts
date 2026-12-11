@@ -251,6 +251,50 @@ describe("交代（F-05・F-24）", () => {
   });
 });
 
+describe("交代の転送に時刻がないとき（M-25b）", () => {
+  const request = readResult("swapRequest", [{ title: "シフト", kind: "shift", date: "2026-11-21" }]);
+
+  it("日付だけの発言なら時刻を聞き、次に時刻だけ送れば、その日付で登録の確認（M-17）が出る", async () => {
+    const { handleDirectMessage } = await import("./direct.js");
+    const t = await setup({
+      "土曜代われる人いる？": request,
+      土曜シフト変わってほしい: readResult("swapRequest", [
+        { title: "シフト", kind: "shift", date: "2026-11-21" },
+      ]),
+      "18時〜22時": readResult("planDecided", [
+        { title: "シフト", kind: "shift", date: null, startTime: "18:00", endTime: "22:00" },
+      ]),
+    });
+    await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
+    await handleGroupText(say("U2", "いけます", "m2"), t.deps);
+    const dm = (text: string, id: string) =>
+      handleDirectMessage({ userId: "U2", replyToken: "r", messageId: id, type: "text", text }, t.deps);
+    await dm("土曜シフト変わってほしい", "d1");
+    expect(t.messenger.last()?.text).toBe(
+      "11/21(土)のシフトの時刻が分かりませんでした。「18時〜22時」のように時刻を送るか、［時間を自分で入れる］から追加してください。",
+    );
+    await dm("18時〜22時", "d2");
+    expect(t.messenger.last()?.text).toContain("あなたが11/21(土)18:00〜22:00に入る、で合っていますか？");
+  });
+
+  it("依頼の発言に日付があれば、転送がなくても時刻だけ送れば登録の確認が出る", async () => {
+    const { handleDirectMessage } = await import("./direct.js");
+    const t = await setup({
+      "土曜代われる人いる？": request,
+      "18時〜22時": readResult("planDecided", [
+        { title: "シフト", kind: "shift", date: null, startTime: "18:00", endTime: "22:00" },
+      ]),
+    });
+    await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
+    await handleGroupText(say("U2", "いけます", "m2"), t.deps);
+    await handleDirectMessage(
+      { userId: "U2", replyToken: "r", messageId: "d1", type: "text", text: "18時〜22時" },
+      t.deps,
+    );
+    expect(t.messenger.last()?.text).toContain("あなたが11/21(土)18:00〜22:00に入る、で合っていますか？");
+  });
+});
+
 describe("グループの出入り", () => {
   it("追加されたら案内（M-12）をグループに送る", async () => {
     const t = createTestDeps();

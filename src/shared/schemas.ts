@@ -253,6 +253,8 @@ export const swapForwardWait = z.object({
   groupId: z.string(),
   groupName: z.string(),
   requester: z.object({ userId: z.string(), eventId: z.string() }).nullable(),
+  /** 日付だけ分かっているとき（時刻だけ送ってもらえば登録できる） */
+  date: dateString.nullable().default(null),
 });
 
 export type EventKind = z.infer<typeof eventKind>;

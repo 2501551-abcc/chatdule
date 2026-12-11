@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  LIFF の画面（仕様書 4-3）。初期設定・予定一覧・予定の編集・文面の選択を1つのページで出す。担当：D
+  LIFF の画面（仕様書 4-3）。初期設定・予定一覧（カレンダー／リスト）・予定の編集・文面の選択を1つのページで出す。担当：D
   開き方：https://liff.line.me/{LIFF ID}/settings ・ /events ・ /drafts?id=…
   データの読み書きは ④ 画面用 Lambda（/api/...）に、LIFF の ID トークンを付けて頼む。
   __LIFF_ID__ は ④ が返すときに本物の LIFF ID に置きかわる。
@@ -51,6 +51,29 @@
       .msg { text-align: center; color: var(--sub); padding: 40px 0; }
       .draft { white-space: pre-wrap; }
       .url { word-break: break-all; font-size: 12px; color: var(--sub); }
+      .seg { display: flex; background: #e9e9e9; border-radius: 10px; padding: 3px; margin: 4px 0 10px; }
+      .seg button { flex: 1; background: transparent; color: var(--sub); padding: 7px 0; font-size: 14px; }
+      .seg button.on { background: #fff; color: var(--text); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08); }
+      .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+      .cal-head b { font-size: 16px; }
+      .cal-head button { background: transparent; color: var(--text); padding: 4px 12px; font-size: 18px; }
+      .cal { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+      .cal .wd { font-size: 11px; color: var(--sub); padding: 4px 0; }
+      .cal .wd.sun, .cal .d.sun .n { color: #d33; }
+      .cal .wd.sat, .cal .d.sat .n { color: #2563eb; }
+      .cal .d { min-height: 46px; border-radius: 8px; padding: 4px 0; cursor: pointer; }
+      .cal .d.out { visibility: hidden; }
+      .cal .d .n { font-size: 14px; display: inline-block; width: 26px; height: 26px; line-height: 26px; border-radius: 50%; }
+      .cal .d.today .n { border: 1.5px solid var(--green); }
+      .cal .d.sel { background: #eafaf0; }
+      .cal .d.sel .n { background: var(--green); color: #fff; }
+      .cal .dots { display: flex; justify-content: center; gap: 3px; height: 6px; margin-top: 2px; }
+      .cal .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--other); }
+      .cal .dot.shift { background: var(--shift); }
+      .cal .dot.play { background: var(--play); }
+      .cal .dot.tentative { background: #fff; border: 1.5px solid var(--play); }
+      .legend { display: flex; gap: 12px; justify-content: center; font-size: 11px; color: var(--sub); margin-top: 8px; }
+      .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: 0; }
     </style>
   </head>
   <body>
@@ -97,31 +120,94 @@
       $("#sheet").addEventListener("click", (e) => e.target.id === "sheet" && closeSheet());
       const fail = (e) => alert(e.message);
 
-      // ---- 予定一覧（M-13） ----
+      // ---- 予定一覧（M-13）。カレンダー表示とリスト表示を切りかえられる ----
       let events = [];
+      // 日本時間の今日（YYYY-MM-DD）
+      const todayJst = () => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tokyo" });
+      let view = localStorage.getItem("view") || "calendar";
+      let selDate = todayJst();
+      let month = selDate.slice(0, 7);
+      const addDays = (d, n) => {
+        const [y, m, dd] = d.split("-").map(Number);
+        return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10);
+      };
+      // 何日にもまたがる予定（endDate あり）は、その日ぜんぶに出す
+      const byDay = (list = events) => {
+        const days = {};
+        for (const e of list) {
+          for (let d = e.date, i = 0; d <= (e.endDate ?? e.date) && i < 62; d = addDays(d, 1), i++) (days[d] ??= []).push(e);
+        }
+        for (const list of Object.values(days)) list.sort((a, b) => (a.startTime ?? "").localeCompare(b.startTime ?? ""));
+        return days;
+      };
+      const evCard = (e) => {
+        const tent = e.status === "tentative";
+        return `<div class="card ev ${e.kind} ${tent ? "tentative" : ""}" data-id="${esc(e.eventId)}">
+          <div class="time">${esc(span(e))}</div>
+          <div style="flex:1">
+            <div class="title">${esc(e.title)} ${tent ? '<span class="tag">仮の予定</span>' : ""}</div>
+            <div class="meta">${e.place ? esc(e.place) : '<span class="link">＋ 場所を追加</span>'} ・ ${esc(e.from)}</div>
+            ${tent ? `<div class="row"><button data-join="1" data-id="${esc(e.eventId)}">参加する</button><button class="ghost" data-join="0" data-id="${esc(e.eventId)}">参加しない</button></div>` : ""}
+          </div></div>`;
+      };
+      function listHtml(days) {
+        let html = "";
+        for (const d of Object.keys(days).sort()) html += `<h2>${dayLabel(d)}</h2>` + days[d].map(evCard).join("");
+        return html || '<p class="msg">これからの予定はありません</p>';
+      }
+      function calendarHtml(days) {
+        const [y, m] = month.split("-").map(Number);
+        const first = `${month}-01`;
+        const startWd = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
+        const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        const today = todayJst();
+        let cells = WD.map((w, i) => `<div class="wd ${i === 0 ? "sun" : i === 6 ? "sat" : ""}">${w}</div>`).join("");
+        for (let i = 0; i < startWd; i++) cells += '<div class="d out"></div>';
+        for (let dd = 1; dd <= last; dd++) {
+          const d = addDays(first, dd - 1);
+          const wd = (startWd + dd - 1) % 7;
+          const list = days[d] ?? [];
+          const dots = list
+            .slice(0, 3)
+            .map((e) => `<span class="dot ${e.status === "tentative" ? "tentative" : e.kind}"></span>`)
+            .join("");
+          cells += `<div class="d ${wd === 0 ? "sun" : wd === 6 ? "sat" : ""} ${d === today ? "today" : ""} ${d === selDate ? "sel" : ""}" data-day="${d}">
+            <span class="n">${dd}</span><div class="dots">${dots}</div></div>`;
+        }
+        const sel = days[selDate] ?? [];
+        return `<div class="card">
+            <div class="cal-head"><button id="prevM" aria-label="前の月">‹</button><b>${y}年${m}月</b><button id="nextM" aria-label="次の月">›</button></div>
+            <div class="cal">${cells}</div>
+            <div class="legend"><span><i style="background:var(--shift)"></i>シフト</span><span><i style="background:var(--play)"></i>遊び</span><span><i style="background:var(--other)"></i>その他</span><span><i style="border:1.5px solid var(--play)"></i>仮</span></div>
+          </div>
+          <h2>${dayLabel(selDate)}</h2>
+          ${sel.length ? sel.map(evCard).join("") : '<div class="card" style="color:var(--sub);font-size:14px">予定はありません</div>'}`;
+      }
       async function showEvents() {
         $("#app").innerHTML = '<p class="msg">読み込み中…</p>';
-        events = (await api("GET", "/events")).events;
-        const days = {};
-        for (const e of events) (days[e.date] ??= []).push(e);
-        let html = "";
-        for (const [d, list] of Object.entries(days)) {
-          html += `<h2>${dayLabel(d)}</h2>`;
-          for (const e of list) {
-            const tent = e.status === "tentative";
-            html += `<div class="card ev ${e.kind} ${tent ? "tentative" : ""}" data-id="${esc(e.eventId)}">
-              <div class="time">${esc(span(e))}</div>
-              <div style="flex:1">
-                <div class="title">${esc(e.title)} ${tent ? '<span class="tag">仮の予定</span>' : ""}</div>
-                <div class="meta">${e.place ? esc(e.place) : '<span class="link">＋ 場所を追加</span>'} ・ ${esc(e.from)}</div>
-                ${tent ? `<div class="row"><button data-join="1" data-id="${esc(e.eventId)}">参加する</button><button class="ghost" data-join="0" data-id="${esc(e.eventId)}">参加しない</button></div>` : ""}
-              </div></div>`;
-          }
-        }
+        // 過去の予定もカレンダーで見られるように、半年前から取ってくる（リストは今日から）
+        events = (await api("GET", `/events?from=${addDays(todayJst(), -183)}`)).events;
+        renderEvents();
+      }
+      function renderEvents() {
+        const days = byDay();
         $("#app").innerHTML =
-          (html || '<p class="msg">これからの予定はありません</p>') +
+          `<div class="seg"><button data-view="calendar" class="${view === "calendar" ? "on" : ""}">カレンダー</button><button data-view="list" class="${view === "list" ? "on" : ""}">リスト</button></div>` +
+          (view === "calendar" ? calendarHtml(days) : listHtml(byDay(events.filter((e) => (e.endDate ?? e.date) >= todayJst())))) +
           '<h2>設定</h2><div class="card"><a class="link" href="#" id="toSettings">購読URL・バイト先の設定を開く</a></div>' +
           '<div class="bar"><button class="wide" id="addBtn">＋ 予定を追加</button></div>';
+        document.querySelectorAll("[data-view]").forEach(
+          (b) => (b.onclick = () => ((view = b.dataset.view), localStorage.setItem("view", view), renderEvents())),
+        );
+        document.querySelectorAll("[data-day]").forEach((c) => (c.onclick = () => ((selDate = c.dataset.day), renderEvents())));
+        const moveMonth = (n) => {
+          const [y, m] = month.split("-").map(Number);
+          month = new Date(Date.UTC(y, m - 1 + n, 1)).toISOString().slice(0, 7);
+          selDate = month === todayJst().slice(0, 7) ? todayJst() : `${month}-01`;
+          renderEvents();
+        };
+        if ($("#prevM")) $("#prevM").onclick = () => moveMonth(-1);
+        if ($("#nextM")) $("#nextM").onclick = () => moveMonth(1);
         $("#addBtn").onclick = () => editEvent(null);
         $("#toSettings").onclick = (ev) => (ev.preventDefault(), showSettings());
         document.querySelectorAll(".ev").forEach((el) => (el.onclick = () => editEvent(events.find((x) => x.eventId === el.dataset.id))));
@@ -137,7 +223,7 @@
 
       // ---- 予定の編集 ----
       function editEvent(e) {
-        const v = e ?? { title: "", kind: "play", date: new Date().toISOString().slice(0, 10), startTime: null, endTime: null, place: null };
+        const v = e ?? { title: "", kind: "play", date: view === "calendar" ? selDate : todayJst(), startTime: null, endTime: null, place: null };
         const places = [...new Set(events.map((x) => x.place).filter(Boolean))];
         sheet(`
           <h2>${e ? "予定の編集" : "予定の追加"}</h2>

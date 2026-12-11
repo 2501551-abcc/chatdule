@@ -1,22 +1,26 @@
 // 本物の LINE（Messaging API）。応答・プッシュメッセージを送り、画像やグループの情報を取りに行く。担当A
-// ボタン（quickReply）は、data があれば postback（押されたら ② 処理 Lambda に届く）、uri があれば画面を開く。
+// ボタン（quickReply）は、data があれば postback（押されたら ② 処理 Lambda に届く）、uri があれば画面を開く、
+// text があればその言葉を利用者の発言として送る。flex があればカード（Flex Message）で送る。
 // ログにトークンや本文を出さないこと（仕様書 6章）。
-import type { ContentFile, Messenger, OutgoingMessage } from "../core/ports.js";
+import type { ContentFile, MessageAction, Messenger, OutgoingMessage } from "../core/ports.js";
 
 const API = "https://api.line.me/v2/bot";
 const DATA_API = "https://api-data.line.me/v2/bot";
 
+/** ボタンを LINE のアクションの形にする */
+export function toLineAction(q: MessageAction): Record<string, unknown> {
+  if ("uri" in q) return { type: "uri", label: q.label, uri: q.uri };
+  if ("text" in q) return { type: "message", label: q.label, text: q.text };
+  return { type: "postback", label: q.label, data: q.data, displayText: q.label };
+}
+
 export function toLineMessage(m: OutgoingMessage): Record<string, unknown> {
-  const message: Record<string, unknown> = { type: "text", text: m.text };
-  if (m.quickReply && m.quickReply.length > 0) {
+  const message: Record<string, unknown> = m.flex
+    ? { type: "flex", altText: m.text.slice(0, 400), contents: m.flex }
+    : { type: "text", text: m.text };
+  if (m.quickReply && m.quickReply.length > 0 && !(m.flex && m.buttonsInCard)) {
     message.quickReply = {
-      items: m.quickReply.slice(0, 13).map((q) => ({
-        type: "action",
-        action:
-          "uri" in q
-            ? { type: "uri", label: q.label, uri: q.uri }
-            : { type: "postback", label: q.label, data: q.data, displayText: q.label },
-      })),
+      items: m.quickReply.slice(0, 13).map((q) => ({ type: "action", action: toLineAction(q) })),
     };
   }
   return message;
@@ -24,20 +28,31 @@ export function toLineMessage(m: OutgoingMessage): Record<string, unknown> {
 
 export function createLineMessenger(accessToken: string, fetchFn: typeof fetch = fetch): Messenger {
   const auth = { authorization: `Bearer ${accessToken}` };
-  const post = async (path: string, payload: Record<string, unknown>) => {
-    const res = await fetchFn(`${API}/message/${path}`, {
+  const send = (path: string, payload: Record<string, unknown>) =>
+    fetchFn(`${API}/message/${path}`, {
       method: "POST",
       headers: { ...auth, "content-type": "application/json" },
       body: JSON.stringify(payload),
     });
+  // カード（Flex）の形が LINE に断られたら、文章だけで送り直す（お知らせが届かないのを防ぐ）
+  const post = async (path: string, base: Record<string, unknown>, messages: OutgoingMessage[]) => {
+    let res = await send(path, { ...base, messages: messages.map(toLineMessage) });
+    if (res.status === 400 && messages.some((m) => m.flex)) {
+      const detail = await res.text().catch(() => "");
+      console.error("Flex Message が受け付けられませんでした。文章で送り直します", detail.slice(0, 500));
+      res = await send(path, {
+        ...base,
+        messages: messages.map((m) => toLineMessage({ ...m, flex: undefined })),
+      });
+    }
     if (!res.ok) throw new Error(`LINE API エラー: ${path} ${res.status}`);
   };
   return {
     async reply(replyToken, messages) {
-      await post("reply", { replyToken, messages: messages.map(toLineMessage) });
+      await post("reply", { replyToken }, messages);
     },
     async push(userId, messages) {
-      await post("push", { to: userId, messages: messages.map(toLineMessage) });
+      await post("push", { to: userId }, messages);
     },
     async getContent(messageId): Promise<ContentFile> {
       const res = await fetchFn(`${DATA_API}/message/${encodeURIComponent(messageId)}/content`, {

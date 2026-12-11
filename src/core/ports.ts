@@ -71,10 +71,23 @@ export interface TempStore {
   remove(key: string): Promise<void>;
 }
 
-/** LINE へ送るメッセージ。ボタンは quickReply で表す（data は postback、uri は LIFF などを開く） */
+/** ボタン。data は postback、uri は LIFF などを開く、text はその言葉を利用者の発言として送る */
+export type MessageAction =
+  { label: string; data: string } | { label: string; uri: string } | { label: string; text: string };
+
+/** Flex Message の中身（LINE の決まった JSON の形）。core では組み立てるだけで、中身は adapters が送る */
+export type FlexContainer = { type: "bubble" | "carousel" } & Record<string, unknown>;
+
+/**
+ * LINE へ送るメッセージ。ボタンは quickReply で表す。
+ * flex があればカードの形で送る。そのとき text は通知やトーク一覧に出る短い文（altText）になる。
+ */
 export interface OutgoingMessage {
   text: string;
-  quickReply?: ({ label: string; data: string } | { label: string; uri: string })[];
+  quickReply?: MessageAction[];
+  flex?: FlexContainer;
+  /** ボタンをカードの中に置いた（カードを送れたときは quickReply を出さない） */
+  buttonsInCard?: boolean;
 }
 
 export interface Messenger {
