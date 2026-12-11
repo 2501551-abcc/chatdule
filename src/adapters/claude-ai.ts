@@ -18,6 +18,7 @@ export const MODELS = {
 // TODO（担当A）: 設計資料（WBS No.11）で見直す。見本の発言で試しながら直す。
 export const READ_PROMPT = `あなたは、LINE の発言から予定を読み取る係です。
 入力は JSON で、today（今日の日付。日本時間）、text（発言）、upcomingEvents（このトークで決まった、これからの予定。ref は目印）が入っています。
+グループで日時の提案が出ているときは proposals（提案された日時の候補）も入ります。
 
 決まり：
 - 「明日」「土曜」「来週の火曜」などは today を基準に、日付（2026-12-09 の形）に直す。曜日だけなら today 以降でいちばん近い日。
@@ -38,6 +39,9 @@ export const READ_PROMPT = `あなたは、LINE の発言から予定を読み�
 - planProposed で候補が複数あるときは、候補ごとに events に入れる。swapRequest は交代するシフトの日時を events に入れる。
 - change・cancel・addDetail のときは、upcomingEvents のどの予定の話かを targetRef に ref で入れる。決められなければ null。
   change と addDetail は、変わった・書き足された項目だけを events[0] に入れる（ほかは null。title と kind は元の予定のまま）。
+- proposals があるとき、発言がそのうちのどれかに決まったことを表している（「おけ、16でいこう」「それでいこう」）なら、
+  planDecided にして、決まった候補の title・kind・date・startTime・place を events に入れる。発言に時刻があればそれを優先する。
+  どの候補に決まったか分からないとき、まだ決まっていない（質問・相談）ときは none にする。
 - freeTimeQuestion のときは、聞かれている期間を freeTimeRange に入れる（from と to は日付、label は「来週」「今週末」など）。
   「今週」は today から今週の日曜まで、「来週」は次の月曜から日曜まで。期間が書かれていなければ null。それ以外の intent では null。
 - それ以外の intent では targetRef は null。
@@ -66,14 +70,24 @@ export class AiFormatError extends Error {
 
 export function createClaudeAi(apiKey: string, client: Anthropic = new Anthropic({ apiKey })): AiReader {
   return {
-    async readMessage({ text, today, upcomingEvents }) {
+    async readMessage({ text, today, upcomingEvents, proposals }) {
       const res = await call(() =>
         client.messages.parse({
           model: MODELS.read,
           max_tokens: 2048,
           output_config: { effort: "low", format: zodOutputFormat(aiReadResult) },
           system: READ_PROMPT,
-          messages: [{ role: "user", content: JSON.stringify({ today, text, upcomingEvents }) }],
+          messages: [
+            {
+              role: "user",
+              content: JSON.stringify({
+                today,
+                text,
+                upcomingEvents,
+                ...(proposals?.length ? { proposals } : {}),
+              }),
+            },
+          ],
         }),
       );
       return checked(aiReadResult, res.parsed_output);

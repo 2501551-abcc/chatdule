@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { hasScheduleWords, isSwapAccept, readJoinReply } from "./prefilter.js";
+import { hasScheduleWords, isDecisionWord, isSwapAccept, readJoinReply } from "./prefilter.js";
 
 describe("hasScheduleWords（F-12）", () => {
   it.each(["土曜11時に天神ね", "12/5 17時からバイト", "来週空いてる？", "集合は博多駅"])(
@@ -23,5 +23,25 @@ describe("返事の言葉（F-12 ①②）", () => {
     expect(readJoinReply("OK")).toBe("join");
     expect(readJoinReply("ごめん行けない")).toBe("decline");
     expect(readJoinReply("それな")).toBeNull();
+  });
+});
+
+describe("提案が決まった言葉（Issue #5）", () => {
+  it.each(["おけ", "OK！", "おけ、16でいこう", "それでいこう", "了解", "じゃあそれで", "決まりね"])(
+    "%s は決まり",
+    (t) => {
+      expect(isDecisionWord(t)).toBe(true);
+    },
+  );
+  it.each([
+    "まじさ、飲みいこう",
+    "それでいい？",
+    "ok？",
+    "ごめん無理",
+    "行けない",
+    "いつがいいかな",
+    "それな",
+  ])("%s は決まりではない", (t) => {
+    expect(isDecisionWord(t)).toBe(false);
   });
 });

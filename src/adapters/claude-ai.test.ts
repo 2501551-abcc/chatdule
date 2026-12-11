@@ -16,6 +16,20 @@ function fakeClient(parsed: unknown, calls: unknown[] = []): Anthropic {
 
 const input = { text: "土曜11時に天神", today: "2026-12-09", upcomingEvents: [] };
 
+describe("提案の候補を AI に渡す", () => {
+  const empty = { intent: "none", events: [], targetRef: null, freeTimeRange: null };
+  const proposal = { title: "飲み会", kind: "play", date: "2026-12-16", startTime: "17:00", place: null };
+
+  it("候補があるときだけ proposals を入力に入れる", async () => {
+    const calls: { messages: { content: string }[] }[] = [];
+    const ai = createClaudeAi("key", fakeClient(empty, calls));
+    await ai.readMessage(input);
+    await ai.readMessage({ ...input, proposals: [proposal as never] });
+    expect(JSON.parse(calls[0]?.messages[0]?.content ?? "{}")).not.toHaveProperty("proposals");
+    expect(JSON.parse(calls[1]?.messages[0]?.content ?? "{}").proposals).toEqual([proposal]);
+  });
+});
+
 describe("本物の AI（Claude API）", () => {
   it("返事がスキーマに合えば、そのまま使う", async () => {
     const result = {

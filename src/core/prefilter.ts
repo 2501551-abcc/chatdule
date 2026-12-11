@@ -41,6 +41,33 @@ const ACCEPT_SWAP = ["入れます", "入れる", "代わります", "かわり�
 const DECLINE = ["行けない", "いけない", "無理", "むり", "パス", "不参加"];
 const JOIN = ["行く", "いく", "いける", "行ける", "参加", "OK", "ok", "おけ", "了解"];
 
+/** 提案が「決まった」ときの言葉（Issue #5）。「いこう」だけは提案（「飲みいこう」）にも使うので入れない */
+const DECIDED = [
+  "おけ",
+  "おっけ",
+  "オッケ",
+  "オーケー",
+  "OK",
+  "ok",
+  "了解",
+  "それで",
+  "でいこう",
+  "でいい",
+  "決まり",
+  "決定",
+  "賛成",
+];
+
+/**
+ * 日時の提案のあとに来た、「決まった」を表す発言か。
+ * 質問（「それでいい？」）と、断りの言葉（「無理」）は決まりではない
+ */
+export function isDecisionWord(text: string): boolean {
+  if (/[?？]/.test(text)) return false;
+  if (DECLINE.some((w) => text.includes(w))) return false;
+  return DECIDED.some((w) => text.includes(w));
+}
+
 export function isSwapAccept(text: string): boolean {
   return ACCEPT_SWAP.some((w) => text.includes(w));
 }

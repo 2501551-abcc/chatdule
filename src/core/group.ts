@@ -5,10 +5,12 @@ import {
   formatJp,
   groupInfo,
   messageLog,
+  proposalWatch,
   swapWatch,
   type AiContextEvent,
   type AiReadResult,
   type GroupInfo,
+  type ProposalCandidate,
   type ScheduleEvent,
   type SwapWatch,
 } from "../shared/index.js";
@@ -16,7 +18,7 @@ import { z } from "zod";
 import { logMessage } from "./direct.js";
 import { messages } from "./messages.js";
 import type { Deps } from "./ports.js";
-import { hasScheduleWords, isSwapAccept, readJoinReply } from "./prefilter.js";
+import { hasScheduleWords, isDecisionWord, isSwapAccept, readJoinReply } from "./prefilter.js";
 import { proposalLines } from "./proposal.js";
 import { createPending, liffUri, loadEvents, saveAndCheck } from "./schedule.js";
 
@@ -133,8 +135,19 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
   if (speakerId && (await handleJoinReply(deps, group, speakerId, m))) return;
   if (swapHandled) return;
 
-  // 予定に関する言葉がない発言は AI に渡さず捨てる（本文は保存しない）
-  if (!hasScheduleWords(m.text)) return;
+  // ③ 日時の提案のあとの「おけ」など：提案の日時で登録する（Issue #5）
+  const pending = await loadProposal(deps, group);
+  const decision = pending !== null && isDecisionWord(m.text);
+  // 候補が1つで、時刻などが書かれていなければ、AI には渡さずその候補に決まったとみなす
+  const only = pending?.candidates[0];
+  if (decision && pending.candidates.length === 1 && only && !/\d/.test(m.text)) {
+    await deps.temp.remove(proposalKey(group.groupId));
+    return registerDecided(deps, group, speakerId, m, decidedResult(only), pending.proposerUserId);
+  }
+
+  // 予定に関する言葉がない発言は AI に渡さず捨てる（本文は保存しない）。
+  // 提案が出ている間の「おけ、16でいこう」は、候補のどれに決まったかを AI に読んでもらう
+  if (!hasScheduleWords(m.text) && !decision) return;
 
   const today = deps.now().date;
   let result: AiReadResult;
@@ -143,6 +156,7 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
       text: m.text,
       today,
       upcomingEvents: await groupContext(deps, group),
+      ...(decision ? { proposals: pending.candidates } : {}),
     });
   } catch (e) {
     // グループには返信しない。失敗はログだけ（本文は出さない）
@@ -152,8 +166,11 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
 
   switch (result.intent) {
     case "planDecided":
-      return registerDecided(deps, group, speakerId, m, result);
+      // 提案が出ていて「決まった」と読めたときだけ、その提案を片づける
+      if (decision && result.events.some((e) => e.date)) await deps.temp.remove(proposalKey(group.groupId));
+      return registerDecided(deps, group, speakerId, m, result, decision ? pending.proposerUserId : null);
     case "planProposed":
+      await saveProposal(deps, group, speakerId, m, result);
       return notifyProposal(deps, group, speakerId, result, false);
     case "swapRequest":
       await openSwapWatch(deps, group, speakerId, m, result);
@@ -175,6 +192,8 @@ async function registerDecided(
   speakerId: string | null,
   m: GroupMessage,
   result: AiReadResult,
+  /** 提案から決まった場合の、提案した人（この人も確定にする） */
+  proposerId: string | null = null,
 ): Promise<void> {
   const members = await membersUsingBot(deps, group);
   const eventIds: string[] = [];
@@ -192,7 +211,7 @@ async function registerDecided(
         userId,
         title: found.title,
         kind: found.kind,
-        status: userId === speakerId ? "confirmed" : "tentative",
+        status: userId === speakerId || userId === proposerId ? "confirmed" : "tentative",
         date: found.date,
         startTime: found.startTime,
         endTime: found.endTime,
@@ -221,6 +240,56 @@ async function registerDecided(
   }
   await logMessage(deps, { messageId: m.messageId, groupId: group.groupId, userId: speakerId, eventIds });
   for (const [userId, ms] of outbox) await pushTo(deps, userId, ms);
+}
+
+const proposalKey = (groupId: string) => `proposal-watch#${groupId}`;
+
+/** いま有効な、このグループの日時の提案（なければ null） */
+async function loadProposal(deps: Deps, group: GroupInfo) {
+  const parsed = proposalWatch.safeParse(await deps.temp.get(proposalKey(group.groupId)));
+  return parsed.success && parsed.data.candidates.length > 0 ? parsed.data : null;
+}
+
+/** 決まった提案の候補を、AI の読み取り結果と同じ形にする（そのまま registerDecided に渡すため） */
+function decidedResult(c: ProposalCandidate): AiReadResult {
+  return {
+    intent: "planDecided",
+    events: [
+      {
+        title: c.title,
+        kind: c.kind,
+        date: c.date,
+        startTime: c.startTime,
+        endTime: null,
+        endDate: null,
+        vagueTime: null,
+        place: c.place,
+      },
+    ],
+    targetRef: null,
+    freeTimeRange: null,
+  };
+}
+
+/** 日時の提案を一時保存する（新しい提案が出たら上書き。シフトの交代は対象外。本文は保存しない） */
+async function saveProposal(
+  deps: Deps,
+  group: GroupInfo,
+  speakerId: string | null,
+  m: GroupMessage,
+  result: AiReadResult,
+): Promise<void> {
+  const candidates: ProposalCandidate[] = [];
+  for (const e of result.events) {
+    if (!e.date || e.kind === "shift") continue;
+    candidates.push({ title: e.title, kind: e.kind, date: e.date, startTime: e.startTime, place: e.place });
+  }
+  if (candidates.length === 0) return;
+  await deps.temp.put(
+    proposalKey(group.groupId),
+    { proposerUserId: speakerId, messageId: m.messageId ?? null, candidates },
+    deps.config.proposalWatchSeconds,
+  );
 }
 
 /** F-23：提案の段階のお知らせ。同じ提案（同じ日時）には1回だけ。候補が複数なら1通にまとめる */

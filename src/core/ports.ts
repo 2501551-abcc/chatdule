@@ -3,6 +3,7 @@
 import type {
   AiAdjustment,
   AiContextEvent,
+  ProposalCandidate,
   AiReadResult,
   AiShiftTableResult,
   BotUser,
@@ -25,6 +26,8 @@ export interface AiReader {
     text: string;
     today: string;
     upcomingEvents: AiContextEvent[];
+    /** グループで出ている日時の提案の候補（あれば。「おけ、16でいこう」がどれに決まったかを読むため） */
+    proposals?: ProposalCandidate[];
   }): Promise<AiReadResult>;
   /** シフト表の画像・PDF を読み取る（Claude Sonnet）。本人の分だけ */
   readShiftTable(input: {

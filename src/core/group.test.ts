@@ -213,6 +213,93 @@ describe("提案の段階のお知らせ（F-23）", () => {
   });
 });
 
+describe("提案から決まるまで（Issue #5）", () => {
+  const proposed = (startTime: string) =>
+    readResult("planProposed", [{ title: "飲み会", date: "2026-11-21", startTime, place: "居酒屋" }]);
+  const byUser = (t: Awaited<ReturnType<typeof setup>>) =>
+    Object.fromEntries(t.events.all().map((e) => [e.userId, e.status]));
+
+  it("提案のあとの「おけ」で、提案の日時で登録する。提案した人と「おけ」の人は確定、ほかは仮の予定", async () => {
+    const t = await setup({ "土曜17時集合でいけそう？": proposed("17:00") });
+    await handleGroupText(say("U1", "土曜17時集合でいけそう？", "m1"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+    await handleGroupText(say("U2", "おけ、それでいこう", "m2"), t.deps);
+    expect(t.events.all().map((e) => [e.title, e.startTime, e.place])).toEqual([
+      ["飲み会", "17:00", "居酒屋"],
+      ["飲み会", "17:00", "居酒屋"],
+    ]);
+    expect(byUser(t)).toEqual({ U1: "confirmed", U2: "confirmed" });
+    expect(t.messenger.sent.filter((s) => s.to === G)).toHaveLength(0);
+  });
+
+  it("登録したら提案は片づく（次の「おけ」では増えない）", async () => {
+    const t = await setup({ "土曜17時集合でいけそう？": proposed("17:00") });
+    await handleGroupText(say("U1", "土曜17時集合でいけそう？", "m1"), t.deps);
+    await handleGroupText(say("U2", "おけ", "m2"), t.deps);
+    await handleGroupText(say("U2", "おけ", "m3"), t.deps);
+    expect(t.events.all()).toHaveLength(2);
+  });
+
+  it("雑談をはさんでも決まる（件数では切らない）", async () => {
+    const t = await setup({ "土曜17時集合でいけそう？": proposed("17:00") });
+    await handleGroupText(say("U1", "土曜17時集合でいけそう？", "m1"), t.deps);
+    for (let i = 0; i < 12; i++) await handleGroupText(say("U1", "笑", `x${i}`), t.deps);
+    await handleGroupText(say("U2", "おけ", "m2"), t.deps);
+    expect(t.events.all()).toHaveLength(2);
+  });
+
+  it("新しい提案が出たら、そちらに決まる（居酒屋か → 17時集合）", async () => {
+    const t = await setup({
+      土曜16時くらいかな: proposed("16:00"),
+      "やっぱ居酒屋か17時集合でいけそう？": proposed("17:00"),
+    });
+    await handleGroupText(say("U1", "土曜16時くらいかな", "m1"), t.deps);
+    await handleGroupText(say("U1", "やっぱ居酒屋か17時集合でいけそう？", "m2"), t.deps);
+    await handleGroupText(say("U2", "おけ、それでいこう", "m3"), t.deps);
+    expect(t.events.all().map((e) => e.startTime)).toEqual(["17:00", "17:00"]);
+  });
+
+  it("提案がなければ「おけ」だけでは何も登録しない。「それでいい？」のような質問も決まりにしない", async () => {
+    const t = await setup({ "土曜17時集合でいけそう？": proposed("17:00") });
+    await handleGroupText(say("U2", "おけ", "m1"), t.deps);
+    await handleGroupText(say("U1", "土曜17時集合でいけそう？", "m2"), t.deps);
+    await handleGroupText(say("U2", "それでいい？", "m3"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+  });
+
+  it("シフトの交代の依頼は、提案として覚えない", async () => {
+    const t = await setup({
+      土曜代われる人いる: readResult("swapRequest", [{ title: "シフト", kind: "shift", date: "2026-11-21" }]),
+    });
+    await handleGroupText(say("U1", "土曜代われる人いる", "m1"), t.deps);
+    expect(await t.temp.get(`proposal-watch#${G}`)).toBeNull();
+  });
+
+  it("候補が2つあるときは「おけ」だけでは決めず、「16でいこう」のように書かれていれば AI に読んでもらう（案B）", async () => {
+    const seen: unknown[] = [];
+    const t = await setup({
+      "15時か16時やね": readResult("planProposed", [
+        { title: "飲み会", date: "2026-11-21", startTime: "15:00" },
+        { title: "飲み会", date: "2026-11-21", startTime: "16:00" },
+      ]),
+      "おけ、16でいこう": readResult("planDecided", [
+        { title: "飲み会", date: "2026-11-21", startTime: "16:00" },
+      ]),
+    });
+    const read = t.deps.ai.readMessage;
+    t.deps.ai.readMessage = async (input) => {
+      seen.push(input.proposals);
+      return read(input);
+    };
+    await handleGroupText(say("U1", "15時か16時やね", "m1"), t.deps);
+    await handleGroupText(say("U2", "おけ", "m2"), t.deps); // 2つのうちどれか分からない（fake の AI は none）
+    expect(t.events.all()).toHaveLength(0);
+    await handleGroupText(say("U2", "おけ、16でいこう", "m3"), t.deps);
+    expect(t.events.all().map((e) => e.startTime)).toEqual(["16:00", "16:00"]);
+    expect((seen.at(-1) as unknown[]).length).toBe(2);
+  });
+});
+
 describe("交代（F-05・F-24）", () => {
   const shiftU1 = makeEvent({
     eventId: "s1",

@@ -15,6 +15,8 @@ export interface ScheduleConfig {
   freeDayEnd: number;
   /** 交代の依頼の後に見る発言の数（F-05） */
   swapWatchCount: number;
+  /** 日時の提案が「おけ」などで決まるのを待つ時間（秒。Issue #5）。件数ではなく時間で切る */
+  proposalWatchSeconds: number;
   /** 交代の転送を待つ時間（秒。F-24） */
   swapForwardSeconds: number;
   /** ボタンが押されるのを待つ時間（秒）。仕様書では未定なので 1日 */
@@ -37,6 +39,7 @@ export const defaultConfig: ScheduleConfig = {
   freeDayStart: 8 * 60,
   freeDayEnd: 23 * 60,
   swapWatchCount: 5,
+  proposalWatchSeconds: 12 * 60 * 60,
   swapForwardSeconds: 10 * 60,
   pendingSeconds: 24 * 60 * 60,
   messageLogSeconds: 7 * 24 * 60 * 60,
