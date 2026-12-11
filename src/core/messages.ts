@@ -25,6 +25,17 @@ export function spanText(e: Span): string {
   return "終日";
 }
 
+/**
+ * 確認（M-03）と登録完了（M-04）で使う日時。終わる時刻が分かれば「11/21(土) 18:00〜22:00」、
+ * 日をまたぐなら「11/21(土) 22:00〜11/22(日) 5:00」。終わりが分からなければ whenText と同じ
+ */
+export function whenSpanText(e: When & Pick<ScheduleEvent, "endTime">): string {
+  if (!e.startTime || !e.endTime) return whenText(e);
+  if (e.endDate && e.endDate !== e.date)
+    return `${formatJp(e.date, e.startTime)}〜${formatJp(e.endDate, e.endTime)}`;
+  return `${formatJp(e.date, e.startTime)}〜${e.endTime}`;
+}
+
 /** 2つ（はい・いいえ など）のボタン */
 const buttons = (pendingId: string, labels: string[]) =>
   labels.map((label, i) => ({ label: label.slice(0, 20), data: `${pendingId}:${i}` }));
@@ -53,17 +64,17 @@ export const messages = {
       "③「来週空いてる時間は？」と聞くと、空き時間をお答えします",
   }),
   /** M-03 予定の確認 */
-  m03Confirm: (e: When & Pick<ScheduleEvent, "place">, pendingId: string): OutgoingMessage => ({
-    text: e.place ? `${whenText(e)} ${e.place}で合ってる？` : `${whenText(e)}で合ってる？`,
+  m03Confirm: (e: When & Pick<ScheduleEvent, "place" | "endTime">, pendingId: string): OutgoingMessage => ({
+    text: e.place ? `${whenSpanText(e)} ${e.place}で合ってる？` : `${whenSpanText(e)}で合ってる？`,
     quickReply: buttons(pendingId, ["はい", "いいえ"]),
   }),
   /** M-04 登録完了 */
-  m04Saved: (e: When & Pick<ScheduleEvent, "title">): OutgoingMessage => ({
-    text: `${whenText(e)} ${e.title}を登録しました。`,
+  m04Saved: (e: When & Pick<ScheduleEvent, "title" | "endTime">): OutgoingMessage => ({
+    text: `${whenSpanText(e)} ${e.title}を登録しました。`,
   }),
   /** M-04 をまとめて（シフト表など、何件も登録したとき） */
-  m04SavedMany: (events: (When & Pick<ScheduleEvent, "title">)[]): OutgoingMessage => ({
-    text: events.map((e) => `${whenText(e)} ${e.title}を登録しました。`).join("\n"),
+  m04SavedMany: (events: (When & Pick<ScheduleEvent, "title" | "endTime">)[]): OutgoingMessage => ({
+    text: events.map((e) => `${whenSpanText(e)} ${e.title}を登録しました。`).join("\n"),
   }),
   /** M-05 登録の取りやめ */
   m05Cancelled: (): OutgoingMessage => ({ text: "登録しませんでした。" }),
