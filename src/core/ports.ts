@@ -73,7 +73,10 @@ export interface TempStore {
 
 /** ボタン。data は postback、uri は LIFF などを開く、text はその言葉を利用者の発言として送る */
 export type MessageAction =
-  { label: string; data: string } | { label: string; uri: string } | { label: string; text: string };
+  /** displayText はボタンを押したときにトークに出る文（なければ label） */
+  | { label: string; data: string; displayText?: string }
+  | { label: string; uri: string }
+  | { label: string; text: string };
 
 /** Flex Message の中身（LINE の決まった JSON の形）。core では組み立てるだけで、中身は adapters が送る */
 export type FlexContainer = { type: "bubble" | "carousel" } & Record<string, unknown>;

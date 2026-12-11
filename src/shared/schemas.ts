@@ -146,6 +146,17 @@ export const lineEvent = z
         text: z.string().optional(),
         /** リプライのときの引用元の発言 ID */
         quotedMessageId: z.string().optional(),
+        /** メンション（isSelf が true なら Bot へのメンション） */
+        mention: z
+          .object({
+            mentionees: z.array(
+              z
+                .object({ index: z.number(), length: z.number(), isSelf: z.boolean().optional() })
+                .passthrough(),
+            ),
+          })
+          .passthrough()
+          .optional(),
       })
       .passthrough()
       .optional(),
@@ -229,6 +240,25 @@ export const workplaceInput = z.object({
   groupId: z.string().min(1).nullable(),
 });
 
+/**
+ * グループの参加確認（M-29。v1.13）。グループのだれでも［参加］［不参加］を押せる。
+ * messageId は Bot をメンションした発言。その発言から登録した予定を、押した人の分だけ直す。
+ */
+export const groupInvite = z.object({
+  groupId: z.string(),
+  messageId: z.string(),
+  event: scheduleEvent.pick({
+    title: true,
+    kind: true,
+    date: true,
+    startTime: true,
+    endTime: true,
+    endDate: true,
+    vagueTime: true,
+    place: true,
+  }),
+});
+
 /** 確認待ちの記録。ボタンを押せるのは userId の人だけ */
 export const pendingRecord = z.object({ userId: z.string(), action: pendingAction });
 
@@ -284,3 +314,4 @@ export type WorkplaceInput = z.infer<typeof workplaceInput>;
 export type MessageLog = z.infer<typeof messageLog>;
 export type SwapWatch = z.infer<typeof swapWatch>;
 export type SwapForwardWait = z.infer<typeof swapForwardWait>;
+export type GroupInvite = z.infer<typeof groupInvite>;

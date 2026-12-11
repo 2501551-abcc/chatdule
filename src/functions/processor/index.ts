@@ -4,6 +4,7 @@ import { loadEnvWithSecrets } from "../../adapters/secrets.js";
 import { handleDirectMessage, handleFollow, handleUnfollow } from "../../core/direct.js";
 import {
   handleGroupEdit,
+  handleGroupPostback,
   handleGroupText,
   handleJoin,
   handleLeave,
@@ -51,7 +52,12 @@ export async function processLineEvent(e: LineEvent, deps: Deps): Promise<void> 
       return;
     }
     case "postback":
-      // ボタンは1対1のトークにだけ出す
+      // グループの参加確認（M-29）の［参加］［不参加］
+      if (userId && e.postback && groupId) {
+        await handleGroupPostback(deps, { groupId, userId, data: e.postback.data });
+        return;
+      }
+      // ほかのボタンは1対1のトークにだけ出す
       if (userId && e.postback && source.type === "user") {
         await handlePostback({ userId, data: e.postback.data, replyToken: e.replyToken }, deps);
       }
@@ -62,8 +68,17 @@ export async function processLineEvent(e: LineEvent, deps: Deps): Promise<void> 
       if (groupId) {
         // グループの画像・PDF は読み取らずに破棄する
         if (m.type === "text" && m.text) {
+          const { text, mentionsBot } = stripBotMention(m.text, m.mention?.mentionees ?? []);
           await handleGroupText(
-            { groupId, userId, messageId: m.id, text: m.text, quotedMessageId: m.quotedMessageId },
+            {
+              groupId,
+              userId,
+              messageId: m.id,
+              text,
+              quotedMessageId: m.quotedMessageId,
+              mentionsBot,
+              replyToken: e.replyToken,
+            },
             deps,
           );
         }
@@ -80,6 +95,17 @@ export async function processLineEvent(e: LineEvent, deps: Deps): Promise<void> 
     default:
       return;
   }
+}
+
+/** Bot へのメンション（@chatdule）を発言から取る。ほかの人へのメンションはそのまま */
+export function stripBotMention(
+  text: string,
+  mentionees: { index: number; length: number; isSelf?: boolean }[],
+): { text: string; mentionsBot: boolean } {
+  const self = mentionees.filter((x) => x.isSelf).sort((a, b) => b.index - a.index);
+  let out = text;
+  for (const x of self) out = out.slice(0, x.index) + out.slice(x.index + x.length);
+  return { text: out.trim(), mentionsBot: self.length > 0 };
 }
 
 /** SQS から届く形（使う分だけ） */

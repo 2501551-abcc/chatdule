@@ -12,7 +12,7 @@ export function flexAction(q: MessageAction): Record<string, unknown> {
   const label = q.label.slice(0, 20);
   if ("uri" in q) return { type: "uri", label, uri: q.uri };
   if ("text" in q) return { type: "message", label, text: q.text };
-  return { type: "postback", label, data: q.data, displayText: label };
+  return { type: "postback", label, data: q.data, displayText: q.displayText ?? label };
 }
 
 /** カードの下に並べるボタン。最初のボタンを緑にする */

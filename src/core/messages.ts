@@ -16,6 +16,13 @@ type Span = Pick<ScheduleEvent, "startTime" | "endTime" | "vagueTime">;
 type Saved = When & Pick<ScheduleEvent, "title" | "endTime">;
 
 /** 登録した予定の短い説明。「12/12(土) 18:00〜22:00 バイト」。何日もある予定や時刻なしは whenText のまま */
+/** カードの日時の行（時刻があれば終わりまで） */
+function cardWhen(e: Saved): string {
+  return e.startTime && e.endTime && !(e.endDate && e.endDate !== e.date)
+    ? `${formatJp(e.date)} ${e.startTime}〜${e.endTime}`
+    : whenText(e);
+}
+
 function savedText(e: Saved): string {
   const multiDay = e.endDate !== null && e.endDate !== e.date;
   const when =
@@ -365,6 +372,67 @@ export const messages = {
   },
   /** M-28 の［取り消す］を押したとき */
   m28Undone: (e: Saved): OutgoingMessage => ({ text: `${savedText(e)}を取り消しました。` }),
+  /**
+   * M-29 グループの参加確認（v1.13）。Bot をメンションして予定を送ったとき、グループに返す。
+   * ボタンを押すと、押した人の名前で「参加します」「不参加です」とグループに出る。
+   */
+  m29Invite: (e: Saved & Pick<ScheduleEvent, "place">, inviteId: string): OutgoingMessage => {
+    const when = cardWhen(e);
+    return withCard(
+      {
+        text: `${when} ${e.title}${e.place ? `（${e.place}）` : ""} 参加しますか？`,
+        quickReply: [
+          { label: "参加", data: `inv:${inviteId}:0`, displayText: "参加します" },
+          { label: "不参加", data: `inv:${inviteId}:1`, displayText: "不参加です" },
+        ],
+      },
+      "参加しますか？",
+      [
+        e.title,
+        when,
+        ...(e.place ? [`場所：${e.place}`] : []),
+        "Botを友だち追加している人は、押すと予定に入ります",
+      ],
+    );
+  },
+  /** M-29b メンションされたが、日時が分からない */
+  m29NoDate: (): OutgoingMessage => ({
+    text: "日時が分かりませんでした。「@chatdule 明日9時に天神集合」のように、日付と時刻を入れて送ってください。",
+  }),
+  /** M-30 招待のお知らせ（グループで返事をしていない人へ。仮の予定として入れている） */
+  m30Invited: (
+    groupName: string,
+    e: Saved & Pick<ScheduleEvent, "place">,
+    pendingId: string,
+    listUri: string | null,
+  ): OutgoingMessage =>
+    withCard(
+      {
+        text: `${groupName}で${savedText(e)}の招待が来ています。参加しますか？`,
+        quickReply: [
+          ...buttons(pendingId, ["参加する", "参加しない"]),
+          ...(listUri ? [{ label: "予定一覧を開く", uri: listUri }] : []),
+        ],
+      },
+      "招待が来ています",
+      [
+        `${groupName.length > 20 ? `${groupName.slice(0, 20)}…` : groupName}から`,
+        e.title,
+        cardWhen(e),
+        ...(e.place ? [`場所：${e.place}`] : []),
+        "仮の予定として入れています",
+      ],
+    ),
+  /** M-31 グループの［参加］を押した人へ */
+  m31Joined: (e: Saved, listUri: string | null): OutgoingMessage =>
+    withCard(
+      {
+        text: `${savedText(e)}を予定に追加しました。`,
+        quickReply: listUri ? [{ label: "予定一覧を開く", uri: listUri }] : undefined,
+      },
+      "予定を追加しました",
+      [e.title, cardWhen(e)],
+    ),
   /** M-18 バイト先の選択 */
   m18ChooseWorkplace: (names: string[], pendingId: string): OutgoingMessage =>
     withCard(
