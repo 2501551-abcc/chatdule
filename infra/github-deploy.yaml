@@ -6,8 +6,9 @@ Description: >-
 Parameters:
   GitHubRepo:
     Type: String
-    Default: 2501551-abcc/chatdule
-    Description: デプロイしてよいリポジトリ（owner/name）
+    # GitHub が渡す名前は「owner@ownerの番号/repo@repoの番号」の形（名前を変えても、なりすませないように番号つき）
+    Default: 2501551-abcc@217579226/chatdule@1482868938
+    Description: デプロイしてよいリポジトリ（GitHub の OIDC の sub に出る形。owner@番号/repo@番号）
   CreateOidcProvider:
     Type: String
     Default: "true"
