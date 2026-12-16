@@ -45,7 +45,13 @@ export async function receive(event: ApiEvent, deps: ReceiverDeps): Promise<ApiR
   // LINE Developers の「検証」ボタンは events が空で届く。そのまま 200 を返す
   for (const e of parsed.data.events) {
     if (!(await deps.dedupe.markIfNew(e.webhookEventId))) continue;
-    await deps.queue.send(JSON.stringify(e));
+    try {
+      await deps.queue.send(JSON.stringify(e));
+    } catch (err) {
+      // 入れられなかったものは忘れる。500 を返すので、LINE の送り直しで入れ直せる（F-18）
+      await deps.dedupe.forget(e.webhookEventId).catch(() => undefined);
+      throw err;
+    }
   }
   return { statusCode: 200, body: "ok" };
 }
