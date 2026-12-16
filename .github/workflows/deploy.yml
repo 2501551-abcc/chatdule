@@ -1,0 +1,48 @@
+# main に入ったら、自動で AWS にデプロイする（担当A）。
+# AWS の鍵は GitHub に置かない。OIDC で、その場限りの許可をもらう（infra/github-deploy.yaml）。
+# リポジトリの変数 AWS_ACCOUNT_ID がないときは何もしない。
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  id-token: write
+  contents: read
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+env:
+  AWS_REGION: ap-southeast-2
+  # LIFF の ID とチャネル ID は秘密ではない（LIFF の URL に出る）
+  LIFF_ID: 2013118098-IFlup1xX
+  LIFF_CHANNEL_ID: "2013118098"
+jobs:
+  deploy:
+    if: vars.AWS_ACCOUNT_ID != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: チェック（通らなければデプロイしない）
+        run: npm run check
+      - name: Lambda に上げる形にまとめる
+        run: npm run build:lambda
+      - uses: aws-actions/setup-sam@v2
+        with:
+          use-installer: true
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/chatdule-github-deploy
+          aws-region: ${{ env.AWS_REGION }}
+      - name: デプロイ
+        run: >-
+          sam deploy -t infra/template.yaml --stack-name chatdule --region "$AWS_REGION"
+          --resolve-s3 --capabilities CAPABILITY_IAM
+          --role-arn "arn:aws:iam::${{ vars.AWS_ACCOUNT_ID }}:role/chatdule-cfn-exec"
+          --no-confirm-changeset --no-fail-on-empty-changeset
+          --parameter-overrides LiffId="$LIFF_ID" LiffChannelId="$LIFF_CHANNEL_ID" UseFakes=false
