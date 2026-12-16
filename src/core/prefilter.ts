@@ -80,17 +80,26 @@ export function isSwapAccept(text: string): boolean {
 
 export type JoinReply = "join" | "decline" | null;
 
-/** 日時の提案に同意する言葉（Issue #5）。参加の言葉に加えて「それで」「いこう」「決まり」 */
-const AGREE = ["それで", "いこう", "決まり", "決定"];
+/** 日時の提案に同意する言葉（Issue #5）。参加の言葉に加えて「それでいこう」「決まり」など */
+const AGREE = ["それでいい", "それで決ま", "それでお願い", "いこう", "決まり", "決定"];
+/** ボタンを押したときにトークに出る文。提案への同意ではない（#18：M-29 の［参加］） */
+const BUTTON_TEXTS = ["参加します", "不参加です"];
+
+/** 質問（「3人で行く？」「それで、何時にする？」）は同意ではない（#15） */
+function isQuestion(text: string): boolean {
+  return /[？?]\s*$/.test(text.trim());
+}
 
 export function isAgreement(text: string): boolean {
-  return (
-    readJoinReply(text) === "join" || (readJoinReply(text) === null && AGREE.some((w) => text.includes(w)))
-  );
+  if (isQuestion(text) || BUTTON_TEXTS.includes(text.trim())) return false;
+  const reply = readJoinReply(text);
+  return reply === "join" || (reply === null && AGREE.some((w) => text.includes(w)));
 }
 
 export function readJoinReply(text: string): JoinReply {
   if (DECLINE.some((w) => text.includes(w))) return "decline";
-  if (JOIN.some((w) => text.includes(w))) return "join";
+  // 「いくら」「いくつ」の「いく」は参加の言葉ではない（#15）
+  const t = text.replace(/いくら|いくつ/g, "");
+  if (JOIN.some((w) => t.includes(w))) return "join";
   return null;
 }
