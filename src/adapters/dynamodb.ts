@@ -67,6 +67,24 @@ export function createDynamoUserStore(db: DocClient, tableName: string): UserSto
     (await db.send(new GetCommand({ TableName: tableName, Key: { pk, sk } }))).Item;
   const put = (item: Record<string, unknown>) =>
     db.send(new PutCommand({ TableName: tableName, Item: item }));
+  /** pk の中で sk が prefix で始まるものを、続きのページまで全部読む（1MB ごとに区切られるため） */
+  const queryAll = async (pk: string, prefix: string): Promise<Record<string, unknown>[]> => {
+    const items: Record<string, unknown>[] = [];
+    let startKey: Record<string, unknown> | undefined;
+    do {
+      const res = await db.send(
+        new QueryCommand({
+          TableName: tableName,
+          KeyConditionExpression: "pk = :p AND begins_with(sk, :s)",
+          ExpressionAttributeValues: { ":p": pk, ":s": prefix },
+          ExclusiveStartKey: startKey,
+        }),
+      );
+      items.push(...(res.Items ?? []));
+      startKey = res.LastEvaluatedKey;
+    } while (startKey);
+    return items;
+  };
   return {
     async getUser(userId) {
       const item = await getItem(`user#${userId}`, "profile");
@@ -85,14 +103,8 @@ export function createDynamoUserStore(db: DocClient, tableName: string): UserSto
       return user && user.calendarToken === token ? user : null;
     },
     async listWorkplaces(userId) {
-      const res = await db.send(
-        new QueryCommand({
-          TableName: tableName,
-          KeyConditionExpression: "pk = :p AND begins_with(sk, :s)",
-          ExpressionAttributeValues: { ":p": `user#${userId}`, ":s": "wp#" },
-        }),
-      );
-      return (res.Items ?? []).map((item) => workplace.parse(item.data));
+      const items = await queryAll(`user#${userId}`, "wp#");
+      return items.map((item) => workplace.parse(item.data));
     },
     async saveWorkplace(w) {
       await put({ pk: `user#${w.userId}`, sk: `wp#${w.workplaceId}`, data: workplace.parse(w) });
@@ -106,14 +118,8 @@ export function createDynamoUserStore(db: DocClient, tableName: string): UserSto
       await put({ pk: `user#${userId}`, sk: `grp#${groupId}`, groupId });
     },
     async listUserGroups(userId) {
-      const res = await db.send(
-        new QueryCommand({
-          TableName: tableName,
-          KeyConditionExpression: "pk = :p AND begins_with(sk, :s)",
-          ExpressionAttributeValues: { ":p": `user#${userId}`, ":s": "grp#" },
-        }),
-      );
-      return (res.Items ?? []).flatMap((item) => (typeof item.groupId === "string" ? [item.groupId] : []));
+      const items = await queryAll(`user#${userId}`, "grp#");
+      return items.flatMap((item) => (typeof item.groupId === "string" ? [item.groupId] : []));
     },
     async getGroup(groupId) {
       const item = await getItem(`group#${groupId}`, "info");
@@ -160,6 +166,8 @@ export function createDynamoTempStore(
 export interface DedupeStore {
   /** はじめて見た ID なら true。もう見た ID なら false */
   markIfNew(id: string): Promise<boolean>;
+  /** 覚えた ID を忘れる（SQS に入れられなかったとき、LINE の送り直しで入れ直せるように） */
+  forget(id: string): Promise<void>;
 }
 
 export function createDynamoDedupeStore(
@@ -183,6 +191,9 @@ export function createDynamoDedupeStore(
         if (e instanceof ConditionalCheckFailedException) return false;
         throw e;
       }
+    },
+    async forget(id) {
+      await db.send(new DeleteCommand({ TableName: tableName, Key: { webhookEventId: id } }));
     },
   };
 }

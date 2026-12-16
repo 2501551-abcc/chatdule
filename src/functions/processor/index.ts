@@ -12,7 +12,7 @@ import {
   handleUnsend,
 } from "../../core/group.js";
 import { handlePostback } from "../../core/postback.js";
-import type { Deps } from "../../core/ports.js";
+import type { Deps, Messenger } from "../../core/ports.js";
 import { lineEvent, type LineEvent } from "../../shared/index.js";
 
 /** LINE のイベントを種類ごとに振り分ける（仕様書 4-1） */
@@ -118,11 +118,31 @@ export interface SqsBatchResult {
   batchItemFailures: { itemIdentifier: string }[];
 }
 
+/**
+ * 返信・お知らせが送れなくても、処理は失敗にしない。
+ * 失敗にすると SQS がイベントを最初から送り直し、予定を二重に登録してしまう（F-18）。
+ * 送れなかったことはログに残す（本文は出さない）。
+ */
+export function tolerantMessenger(messenger: Messenger): Messenger {
+  const warn = (what: string, e: unknown) =>
+    console.error(`${what}を送れませんでした`, e instanceof Error ? e.message : "unknown");
+  return {
+    ...messenger,
+    async reply(token, messages) {
+      await messenger.reply(token, messages).catch((e: unknown) => warn("返信", e));
+    },
+    async push(to, messages) {
+      await messenger.push(to, messages).catch((e: unknown) => warn("お知らせ", e));
+    },
+  };
+}
+
 export async function processRecords(event: SqsEvent, deps: Deps): Promise<SqsBatchResult> {
   const failures: SqsBatchResult["batchItemFailures"] = [];
+  const safeDeps: Deps = { ...deps, messenger: tolerantMessenger(deps.messenger) };
   for (const record of event.Records) {
     try {
-      await processLineEvent(lineEvent.parse(JSON.parse(record.body)), deps);
+      await processLineEvent(lineEvent.parse(JSON.parse(record.body)), safeDeps);
     } catch (e) {
       console.error("処理で失敗しました", record.messageId, e instanceof Error ? e.message : "unknown");
       failures.push({ itemIdentifier: record.messageId });

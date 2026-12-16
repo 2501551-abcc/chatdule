@@ -15,6 +15,9 @@ function setup() {
       seen.add(id);
       return true;
     },
+    async forget(id) {
+      seen.delete(id);
+    },
   };
   const deps: ReceiverDeps = {
     channelSecret: secret,
