@@ -23,7 +23,7 @@ import { z } from "zod";
 import { logMessage } from "./direct.js";
 import { messages } from "./messages.js";
 import type { Deps, OutgoingMessage } from "./ports.js";
-import { hasScheduleWords, isAgreement, isSwapAccept, readJoinReply } from "./prefilter.js";
+import { hasBareHours, hasScheduleWords, isAgreement, isSwapAccept, readJoinReply } from "./prefilter.js";
 import { proposalLines } from "./proposal.js";
 import { readMessage } from "./read.js";
 import { createPending, liffUri, loadEvents, saveAndCheck } from "./schedule.js";
@@ -181,8 +181,10 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
   if (speakerId && (await handleJoinReply(deps, group, speakerId, m))) return;
   if (swapHandled) return;
 
-  // 予定に関する言葉がない発言は AI に渡さず捨てる（本文は保存しない）
-  if (!hasScheduleWords(m.text)) return;
+  // 予定に関する言葉がない発言は AI に渡さず捨てる（本文は保存しない）。
+  // ただし提案が出ている間（12時間）は、「15か16やね」のような数字だけの時刻も AI に渡す（Issue #7）
+  const proposal = await openProposal(deps, group);
+  if (!hasScheduleWords(m.text) && !(proposal && hasBareHours(m.text))) return;
 
   const today = deps.now().date;
   let result: AiReadResult;
@@ -191,6 +193,7 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
       text: m.text,
       today,
       upcomingEvents: await groupContext(deps, group),
+      ...(proposal ? { openProposal: proposal.candidates } : {}),
     });
   } catch (e) {
     // グループには返信しない。失敗はログだけ（本文は出さない）
@@ -200,6 +203,8 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
 
   switch (result.intent) {
     case "planDecided":
+      // 提案が決まったので、もう同意は待たない（同じ予定を2回登録しない）
+      if (proposal) await deps.temp.remove(proposalKey(group));
       return registerDecided(deps, group, speakerId, m, result);
     case "planProposed":
       await rememberProposal(deps, group, m, result);
@@ -424,31 +429,40 @@ async function rememberProposal(
     messageId: m.messageId ?? null,
     candidates,
   };
-  await deps.temp.put(`proposal-watch#${group.groupId}`, value, deps.config.proposalWatchHours * 60 * 60);
+  await deps.temp.put(proposalKey(group), value, deps.config.proposalWatchHours * 60 * 60);
+}
+
+function proposalKey(group: GroupInfo): string {
+  return `proposal-watch#${group.groupId}`;
+}
+
+/** 今出ている日時の提案（12時間以内）。なければ null。形が違うものは消す */
+async function openProposal(deps: Deps, group: GroupInfo): Promise<ProposalWatch | null> {
+  const raw = await deps.temp.get(proposalKey(group));
+  if (!raw) return null;
+  const parsed = proposalWatch.safeParse(raw);
+  if (parsed.success) return parsed.data;
+  await deps.temp.remove(proposalKey(group));
+  return null;
 }
 
 /**
  * 提案から一定の時間（12時間）の間に、提案した人以外が同意（「おけ」「いいよ」「それでいこう」など）したら、
  * 予定が決まったとして登録する（Issue #5・v1.17）。提案した人と同意した人は確定、ほかの利用者は仮の予定（M-28）。
- * 日時を含む発言は AI に渡す（ここでは決めない）。候補が2つ以上（「15か16」）なら登録しない。
+ * 日時を含む発言（「16でいこう」のような数字だけの時刻も）は AI に渡す（ここでは決めない）。候補が2つ以上（「15か16」）なら登録しない。
  */
 async function agreeToProposal(deps: Deps, group: GroupInfo, m: GroupMessage): Promise<boolean> {
-  const key = `proposal-watch#${group.groupId}`;
-  const raw = await deps.temp.get(key);
-  if (!raw) return false;
-  const parsed = proposalWatch.safeParse(raw);
-  if (!parsed.success) {
-    await deps.temp.remove(key);
-    return false;
-  }
-  const p = parsed.data;
+  const p = await openProposal(deps, group);
+  if (!p) return false;
   // 別の発言へのリプライは、この提案への返事ではない
   const aboutThis = !m.quotedMessageId || m.quotedMessageId === p.messageId;
   if (!aboutThis || !m.userId || m.userId === p.proposerUserId) return false;
-  if (hasScheduleWords(m.text) || !isAgreement(m.text)) return false;
-  await deps.temp.remove(key);
+  // 「16でいこう」のように時刻が書かれていれば AI で読む（Issue #7）
+  if (hasScheduleWords(m.text) || hasBareHours(m.text) || !isAgreement(m.text)) return false;
+  // 候補が2つ以上（「15か16」）なら決めずに、どちらかに決まる発言（「16でいこう」）を待つ
   const only = p.candidates.length === 1 ? p.candidates[0] : undefined;
   if (!only) return false;
+  await deps.temp.remove(proposalKey(group));
   const proposer = p.proposerUserId ? await deps.users.getUser(p.proposerUserId) : null;
   const proposerId = proposer && !proposer.blocked ? proposer.userId : null;
   const replier = await deps.users.getUser(m.userId);

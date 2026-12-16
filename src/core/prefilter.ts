@@ -1,7 +1,7 @@
 // 事前ふるい落とし（仕様書 F-12）。AIに渡す前に、プログラムだけで判断する。
 // 言葉の一覧は「未定」なので、増やすときはこのファイルとテストを一緒に直す。
 
-/** 予定に関する言葉。どれも含まない発言は AI に渡さない（例外なし） */
+/** 予定に関する言葉。どれも含まない発言は AI に渡さない（例外は、提案が出ている間の数字だけの時刻：Issue #7） */
 const SCHEDULE_WORDS = [
   "シフト",
   "代わ",
@@ -33,6 +33,19 @@ const DATE_OR_TIME = /\d{1,2}\s*[:：時]|\d{1,2}\s*[/／月]\s*\d{1,2}|\d{1,2}�
 
 export function hasScheduleWords(text: string): boolean {
   return DATE_OR_TIME.test(text) || SCHEDULE_WORDS.some((w) => text.includes(w));
+}
+
+/** 数字の後に続くと、時刻ではないとみなす言葉（「3人」「1000円」「2回」など） */
+const NOT_TIME_UNITS = "人名円万千個件回杯本枚歳才位番号点台匹冊階分秒%％kKmMgG年月日週";
+
+/**
+ * 「時」を書かない時刻（「15か16やね」「14〜18なら空いてる」「17でいい？」）。0〜24 の数字だけを見る（Issue #7）。
+ * 前後が数字・小数点のもの、単位（人・円など）が続くもの、「¥」「$」が前にあるものは時刻としない。
+ */
+export function hasBareHours(text: string): boolean {
+  const ascii = text.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  const re = new RegExp(`(?<![\\d.,¥$￥])(?:[01]?\\d|2[0-4])(?![\\d.,])(?!\\s*[${NOT_TIME_UNITS}])`);
+  return re.test(ascii);
 }
 
 /** 交代を引き受ける言葉（F-12 ①） */

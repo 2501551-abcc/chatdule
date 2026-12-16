@@ -283,6 +283,76 @@ describe("提案への同意で予定が決まる（v1.17）", () => {
   });
 });
 
+describe("提案が出ている間は、数字だけの時刻も AI に渡す（Issue #7）", () => {
+  const sat = readResult("planProposed", [{ title: "遊ぶ", date: "2026-11-21", startTime: null }]);
+  const twoTimes = readResult("planProposed", [
+    { title: "遊ぶ", date: "2026-11-21", startTime: "15:00" },
+    { title: "遊ぶ", date: "2026-11-21", startTime: "16:00" },
+  ]);
+  const at16 = readResult("planDecided", [{ title: "遊ぶ", date: "2026-11-21", startTime: "16:00" }]);
+
+  /** AI に渡した発言と、一緒に渡した提案を記録する */
+  async function watch(reads: Record<string, AiReadResult>) {
+    const t = await setup(reads);
+    const calls: { text: string; proposal: unknown }[] = [];
+    const read = t.deps.ai.readMessage.bind(t.deps.ai);
+    t.deps.ai.readMessage = async (input) => {
+      calls.push({ text: input.text, proposal: input.openProposal ?? null });
+      return read(input);
+    };
+    return { t, calls };
+  }
+
+  it("提案が出ているとき、「15か16やね」は提案の日付と一緒に AI に渡す", async () => {
+    const { t, calls } = await watch({ 土曜どう: sat });
+    await handleGroupText(say("U1", "土曜どう", "m1"), t.deps);
+    await handleGroupText(say("U2", "15か16やね", "m2"), t.deps);
+    expect(calls.map((c) => c.text)).toEqual(["土曜どう", "15か16やね"]);
+    expect(calls[1]?.proposal).toEqual([
+      { title: "遊ぶ", kind: "play", date: "2026-11-21", startTime: null, place: null },
+    ]);
+  });
+
+  it("提案がないとき、「15か16やね」は捨てる（今までどおり）", async () => {
+    const { t, calls } = await watch({});
+    await handleGroupText(say("U2", "15か16やね", "m2"), t.deps);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("提案が出ていても、「3人で行く？」「1000円貸して」は捨てる", async () => {
+    const { t, calls } = await watch({ 土曜どう: sat });
+    await handleGroupText(say("U1", "土曜どう", "m1"), t.deps);
+    await handleGroupText(say("U2", "3人で行く？", "m2"), t.deps);
+    await handleGroupText(say("U2", "1000円貸して", "m3"), t.deps);
+    expect(calls.map((c) => c.text)).toEqual(["土曜どう"]);
+  });
+
+  it("提案の有効時間（12時間）を過ぎたら、数字だけの発言は捨てる", async () => {
+    const { t, calls } = await watch({ 土曜どう: sat });
+    await handleGroupText(say("U1", "土曜どう", "m1"), t.deps);
+    await t.temp.remove(`proposal-watch#${G}`); // 12時間が過ぎて消えた
+    await handleGroupText(say("U2", "17でいい？", "m2"), t.deps);
+    expect(calls.map((c) => c.text)).toEqual(["土曜どう"]);
+  });
+
+  it("「15か16やね」→「16でいこう」で、16時の予定として決まる（「おけ」で前の候補を登録しない）", async () => {
+    const { t, calls } = await watch({ 土曜どう: sat, "15か16やね": twoTimes, "16でいこう": at16 });
+    await handleGroupText(say("U1", "土曜どう", "m1"), t.deps);
+    await handleGroupText(say("U2", "15か16やね", "m2"), t.deps);
+    // 候補が2つなので「おけ」では決めない
+    await handleGroupText(say("U1", "おけ", "m3"), t.deps);
+    expect(t.events.all()).toHaveLength(0);
+    await handleGroupText(say("U1", "16でいこう", "m4"), t.deps);
+    expect(calls.at(-1)?.text).toBe("16でいこう");
+    expect(t.events.all().map((e) => [e.userId, e.startTime, e.status])).toEqual([
+      ["U1", "16:00", "confirmed"],
+      ["U2", "16:00", "tentative"],
+    ]);
+    // 決まったので、もう同意は待たない
+    expect(await t.temp.get(`proposal-watch#${G}`)).toBeFalsy();
+  });
+});
+
 describe("交代（F-05・F-24）", () => {
   const shiftU1 = makeEvent({
     eventId: "s1",
