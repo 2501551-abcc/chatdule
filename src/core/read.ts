@@ -8,8 +8,22 @@ type ReadInput = Parameters<Deps["ai"]["readMessage"]>[0];
 /** AI で発言を読み取り、曜日のずれを直して返す */
 export async function readMessage(deps: Deps, input: ReadInput): Promise<AiReadResult> {
   const result = await deps.ai.readMessage(input);
-  return fixWeekdays(result, input.text, input.today);
+  return fixWeekdays(withTitles(result), input.text, input.today);
 }
+
+/** AI が予定の名前を空で返したら、種類から名前を付ける（空だと［はい］で登録できない。#23） */
+export function withTitles(result: AiReadResult): AiReadResult {
+  return {
+    ...result,
+    events: result.events.map((e) =>
+      e.title.trim() ? e : { ...e, title: e.kind === "shift" ? "バイト" : "予定" },
+    ),
+  };
+}
+
+/** 全角の数字を半角にする（「１月９日」） */
+const toAscii = (text: string) =>
+  text.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
 
 const WEEKDAY_CHARS = "日月火水木金土";
 
@@ -25,7 +39,8 @@ export function weekdaysIn(text: string): number[] {
 
 /** 「12/12」「12月12日」「12日」のように日付が数字で書かれているか */
 export function hasNumericDate(text: string): boolean {
-  return /\d{1,2}\s*[/／月]\s*\d{1,2}|\d{1,2}\s*日(?!曜)/.test(text);
+  // 全角の数字も見る。「1日中」「3日間」「2日分」は日付ではない（#24）
+  return /\d{1,2}\s*[/／月]\s*\d{1,2}|\d{1,2}\s*日(?!曜|中|間|分)/.test(toAscii(text));
 }
 
 /** 書かれた曜日に当たる日付。「来週」「再来週」なら、その週（月曜〜日曜）の中から選ぶ */
@@ -46,7 +61,11 @@ export function dateOfWeekday(today: string, weekday: number, text: string): str
  */
 export function fixWeekdays(result: AiReadResult, text: string, today: string): AiReadResult {
   const days = weekdaysIn(text);
-  if (days.length !== 1 || hasNumericDate(text) || /毎週|今日|明日|明後日|あさって|今夜|今晩/.test(text))
+  if (
+    days.length !== 1 ||
+    hasNumericDate(text) ||
+    /毎週|今日|きょう|本日|明日|あした|あす|明後日|あさって|今夜|今晩/.test(text)
+  )
     return result;
   const weekday = days[0] ?? 0;
   const right = dateOfWeekday(today, weekday, text);

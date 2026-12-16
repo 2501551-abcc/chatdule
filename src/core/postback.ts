@@ -1,7 +1,8 @@
 // ボタン（postback）が押されたときの処理（仕様書 4-1）。data は「pendingId:何番目のボタンか」。
 import { messages } from "./messages.js";
+import type { ScheduleEvent } from "../shared/index.js";
 import type { Deps, OutgoingMessage } from "./ports.js";
-import { readShiftTable, withWorkplace } from "./direct.js";
+import { logMessage, readShiftTable, withWorkplace } from "./direct.js";
 import { createPending, liffUri, readPending, replyOrPush, saveAndCheck } from "./schedule.js";
 
 export async function handlePostback(
@@ -29,6 +30,7 @@ export async function handlePostback(
       if (choice !== 0) return send([messages.m20Retry()]);
       const after = await saveAndCheck(deps, action.event);
       if (after.merged) return send([messages.m04Already(action.event, liffUri(deps, "/events"))]);
+      await rememberSource(deps, action.event);
       return send(after.plain ? [messages.m04Saved(action.event), ...after.messages] : after.messages);
     }
     case "confirmShiftAt": {
@@ -42,6 +44,7 @@ export async function handlePostback(
       }
       const after = await saveAndCheck(deps, event);
       if (after.merged) return send([messages.m04Already(event, liffUri(deps, "/events"))]);
+      await rememberSource(deps, event);
       return send(after.plain ? [messages.m04Saved(event), ...after.messages] : after.messages);
     }
     case "confirmShifts": {
@@ -53,6 +56,7 @@ export async function handlePostback(
       for (const e of action.events) {
         const after = await saveAndCheck(deps, e);
         (after.merged ? already : saved).push(e);
+        if (!after.merged) await rememberSource(deps, e);
         notes.push(...after.messages);
       }
       return send([messages.m04SavedMany(saved, already), ...notes]);
@@ -129,4 +133,19 @@ export async function handlePostback(
       return send(after.plain ? [messages.m04Saved(event), ...after.messages] : after.messages);
     }
   }
+}
+
+/**
+ * ［はい］などで登録した予定を、元の発言の記録に足す。
+ * 元の発言が送信取消されたら、予定を消して M-33 で知らせられるように（F-21・4-1。#19）
+ */
+async function rememberSource(deps: Deps, event: ScheduleEvent): Promise<void> {
+  const messageId = event.source.messageId;
+  if (!messageId) return;
+  await logMessage(deps, {
+    messageId,
+    groupId: event.source.groupId,
+    userId: event.userId,
+    eventIds: [event.eventId],
+  });
 }

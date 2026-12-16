@@ -222,15 +222,20 @@ export const pendingAction = z.discriminatedUnion("type", [
 ]);
 
 /** LIFF の画面から送られる予定（追加・修正。F-15・UC-09） */
-export const eventInput = z.object({
-  title: z.string().trim().min(1).max(100),
-  kind: eventKind,
-  date: dateString,
-  startTime: timeString.nullable(),
-  endTime: timeString.nullable(),
-  endDate: dateString.nullable(),
-  place: z.string().trim().max(100).nullable(),
-});
+export const eventInput = z
+  .object({
+    title: z.string().trim().min(1).max(100),
+    kind: eventKind,
+    date: dateString,
+    startTime: timeString.nullable(),
+    endTime: timeString.nullable(),
+    endDate: dateString.nullable(),
+    place: z.string().trim().max(100).nullable(),
+  })
+  .refine((e) => e.endDate === null || e.endDate >= e.date, {
+    message: "終わりの日は始まりの日より後にしてください",
+    path: ["endDate"],
+  });
 
 /** LIFF の画面から送られるバイト先の設定（F-01） */
 export const workplaceInput = z.object({
