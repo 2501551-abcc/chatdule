@@ -7,6 +7,7 @@ import type {
   AiShiftTableResult,
   BotUser,
   GroupInfo,
+  ProposalCandidate,
   ScheduleEvent,
   Workplace,
 } from "../shared/index.js";
@@ -25,6 +26,8 @@ export interface AiReader {
     text: string;
     today: string;
     upcomingEvents: AiContextEvent[];
+    /** グループで今出ている日時の提案（Issue #7）。「15か16」などの数字だけの時刻を、この日の時刻として読む */
+    openProposal?: ProposalCandidate[];
   }): Promise<AiReadResult>;
   /** シフト表の画像・PDF を読み取る（Claude Sonnet）。本人の分だけ */
   readShiftTable(input: {

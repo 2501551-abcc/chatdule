@@ -58,6 +58,31 @@ describe("本物の AI（Claude API）", () => {
     expect(sent.calendar).toContain("2026-12-15(火)");
   });
 
+  it("グループで提案が出ているときは、その提案も渡す。ないときは渡さない（Issue #7）", async () => {
+    const calls: { messages: { content: string }[] }[] = [];
+    const ai = createClaudeAi(
+      "key",
+      fakeClient({ intent: "none", events: [], targetRef: null, freeTimeRange: null }, calls),
+    );
+    const candidate = {
+      title: "遊ぶ",
+      kind: "play" as const,
+      date: "2026-12-12",
+      startTime: null,
+      place: null,
+    };
+    await ai.readMessage({
+      text: "15か16やね",
+      today: "2026-12-11",
+      upcomingEvents: [],
+      openProposal: [candidate],
+    });
+    await ai.readMessage({ text: "15時か16時", today: "2026-12-11", upcomingEvents: [] });
+    const sent = calls.map((c) => JSON.parse(c.messages[0]?.content ?? "{}"));
+    expect(sent[0].openProposal).toEqual([{ ...candidate, date: "2026-12-12(土)" }]);
+    expect(sent[1]).not.toHaveProperty("openProposal");
+  });
+
   it("日付の表は今日から5週間分", () => {
     const c = calendarFrom("2026-12-28");
     expect(c).toHaveLength(35);
