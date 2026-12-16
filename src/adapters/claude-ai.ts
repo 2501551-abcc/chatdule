@@ -81,7 +81,13 @@ export class AiFormatError extends Error {
   }
 }
 
-export function createClaudeAi(apiKey: string, client: Anthropic = new Anthropic({ apiKey })): AiReader {
+/** AI を待つ時間。② の Lambda の制限時間（template.yaml の 120 秒）に、やり直し1回を含めて収まるようにする */
+const AI_TIMEOUT_MS = 50_000;
+
+export function createClaudeAi(
+  apiKey: string,
+  client: Anthropic = new Anthropic({ apiKey, timeout: AI_TIMEOUT_MS, maxRetries: 1 }),
+): AiReader {
   return {
     async readMessage({ text, today, upcomingEvents, openProposal }) {
       const res = await call(() =>

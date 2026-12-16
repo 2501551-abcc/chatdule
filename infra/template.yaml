@@ -87,13 +87,15 @@ Resources:
         - DynamoDBCrudPolicy: { TableName: !Ref StateTable }
         - AWSSecretsManagerGetSecretValuePolicy: { SecretArn: !Ref Secrets }
       MemorySize: 512
-      Timeout: 60
+      # AI（シフト表の画像）は時間がかかることがある。AI の待ち時間（claude-ai.ts）より長くする
+      Timeout: 120
       Events:
         Queue:
           Type: SQS
           Properties:
             Queue: !GetAtt EventQueue.Arn
-            BatchSize: 5
+            # 1件ずつ処理する（遅い1件のせいで、ほかの発言までやり直しにならないように）
+            BatchSize: 1
             FunctionResponseTypes: [ReportBatchItemFailures]
 
   # ③ カレンダー：webcal の購読に、確定した予定を .ics で返す（F-10）
@@ -146,7 +148,7 @@ Resources:
   EventQueue:
     Type: AWS::SQS::Queue
     Properties:
-      VisibilityTimeout: 360
+      VisibilityTimeout: 720
       RedrivePolicy:
         deadLetterTargetArn: !GetAtt DeadLetterQueue.Arn
         maxReceiveCount: 3
