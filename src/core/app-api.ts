@@ -2,6 +2,7 @@
 // 本人の確認（LIFF の ID トークンの検証）は functions/api で済ませてから、ここに userId を渡す。
 // ほかの人の予定・バイト先は読み書きできない（userId が違えば 404）。
 import { z } from "zod";
+import { messages } from "./messages.js";
 import { dateString, eventInput, workplaceInput, type ScheduleEvent } from "../shared/index.js";
 import { ensureUser } from "./direct.js";
 import { groupFreeRanges, groupFreeTime, groupsOf } from "./group-free.js";
@@ -107,7 +108,7 @@ export async function handleApi(req: ApiRequest, deps: Deps): Promise<ApiRespons
       const before = await deps.events.get(id);
       if (!before || before.userId !== userId) return notFound;
       const vagueTime = r.data.startTime ? null : before.vagueTime;
-      return ok(await saveWithNotice(deps, { ...before, ...r.data, vagueTime }));
+      return ok(await saveWithNotice(deps, { ...before, ...r.data, vagueTime }, before));
     }
     case "DELETE /events/:id": {
       const before = await deps.events.get(id);
@@ -152,8 +153,18 @@ export async function handleApi(req: ApiRequest, deps: Deps): Promise<ApiRespons
 async function saveWithNotice(
   deps: Deps,
   event: ScheduleEvent,
+  /** 編集のときの、直す前の予定 */
+  before?: ScheduleEvent,
 ): Promise<{ event: ScheduleEvent; notices: string[] }> {
   const after = await saveAndCheck(deps, event);
+  if (after.merged) {
+    // まったく同じシフトがもうある（3章：1つにまとめる）。編集なら、直した方を消して1つにする（#20）
+    if (before) await deps.events.remove(before.eventId);
+    const notice = before
+      ? `${messages.m04Already(event, null).text.replace("新しくは登録しませんでした。", "1つにまとめました。")}`
+      : messages.m04Already(event, null).text;
+    return { event, notices: [notice] };
+  }
   if (after.messages.length > 0) await deps.messenger.push(event.userId, after.messages.slice(0, 5));
   return { event, notices: after.messages.map((m) => m.text) };
 }

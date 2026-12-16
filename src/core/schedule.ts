@@ -153,7 +153,8 @@ export async function saveAndCheck(
   }
 
   const notes: OutgoingMessage[] = [];
-  for (const c of byKind("maybe")) notes.push(messages.m22Maybe(event, c.with));
+  const maybe = byKind("maybe").map((c) => c.with);
+  if (maybe.length > 0) notes.push(messages.m22Maybe(event, ...maybe));
   for (const c of byKind("shortGap")) {
     const [first, second] = c.order === "otherFirst" ? [c.with, event] : [event, c.with];
     notes.push(messages.m22ShortGap(first, second, c.gapMinutes ?? 0, c.order !== "otherFirst"));

@@ -166,7 +166,10 @@ export async function handleDirectMessage(m: DirectMessage, deps: Deps): Promise
   // シフトなら、どのバイト先のシフトかを決める（2026/12/11 リーダー確認済み）
   if (event.kind === "shift") {
     const workplaces = await deps.users.listWorkplaces(userId);
-    const named = workplaces.find((w) => m.text?.includes(w.name));
+    // 「カフェ」と「カフェ天神」があれば、長い方（書かれたとおりの方）を選ぶ（#28）
+    const named = workplaces
+      .filter((w) => m.text?.includes(w.name))
+      .sort((a, b) => b.name.length - a.name.length)[0];
     const only = workplaces.length === 1 ? workplaces[0] : undefined;
     const wp = named ?? only;
     if (wp) {

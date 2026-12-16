@@ -2,7 +2,7 @@
 // 予定はすべて「基準の日（target の日付）の 0時からの分」の1本の時間軸にのせて比べる。
 // こうすると、日をまたぐ予定（夜勤 22:00〜翌5:00 など）も、そのまま次の日の予定と比べられる。
 // 移動時間と場所は判定に使わない（場所は「同じ予定」の見分けにだけ使う）。
-import { diffDays, toMinutes, type ScheduleEvent } from "../shared/index.js";
+import { addDays, diffDays, toMinutes, type ScheduleEvent } from "../shared/index.js";
 import { defaultConfig, type ScheduleConfig } from "./config.js";
 
 export type ClashKind = "certain" | "maybe" | "shortGap" | "same";
@@ -67,11 +67,21 @@ function judge(
   return shortGap(a, b, other, config);
 }
 
+/**
+ * 終わりの日。endDate がなくても、終わりが始まりより前の時刻（22:00〜5:00 の夜勤）なら次の日（#22）。
+ * シフト表は endDate に次の日を入れ、トークから入れた予定は endDate が null のことがあるため。
+ */
+function lastDayOf(e: ScheduleEvent): string {
+  if (e.endDate) return e.endDate;
+  if (e.startTime && e.endTime && e.endTime <= e.startTime) return addDays(e.date, 1);
+  return e.date;
+}
+
 /** 同じ予定かどうか（同じ日・同じ開始時刻であることは呼ぶ側で確かめている） */
 function isSameEvent(a: ScheduleEvent, b: ScheduleEvent): boolean {
   if (a.kind !== b.kind) return false;
   // シフトどうしで、開始も終了も同じなら同じシフト（呼ぶ側でだまってまとめる）
-  if (a.kind === "shift" && a.endTime === b.endTime && a.endDate === b.endDate) return true;
+  if (a.kind === "shift" && a.endTime === b.endTime && lastDayOf(a) === lastDayOf(b)) return true;
   if (a.title === b.title || a.title.includes(b.title) || b.title.includes(a.title)) return true;
   return a.place !== null && b.place !== null && a.place === b.place;
 }

@@ -6,6 +6,9 @@ import type { FreeTimeResult } from "./free-time.js";
 import { freeTimeCard, scheduleCard, withCard } from "./cards.js";
 import { bandText, clashBand, clashCard } from "./clash-card.js";
 import type { OutgoingMessage } from "./ports.js";
+
+/** M-27 の文の長さの上限（LINE は5000字。「ほか◯件」の分を残す） */
+const M27_MAX_CHARS = 4800;
 import { usageCarousel, type UsageLinks } from "./usage-card.js";
 
 const VAGUE_JP = { morning: "朝", noon: "昼", afternoon: "午後", evening: "夕方", night: "夜" } as const;
@@ -155,7 +158,18 @@ export const messages = {
     const lines = days.flatMap((d) =>
       d.events.length === 0 ? [] : d.events.map((e) => `${formatJp(d.date)} ${spanText(e)} ${e.title}`),
     );
-    const text = lines.length > 0 ? `【${label}】\n${lines.join("\n")}` : `${label}はありません。`;
+    // LINE の文は5000字まで。超えるときは途中で切って、残りは予定一覧で見てもらう（#25）
+    const head = `【${label}】`;
+    const shown: string[] = [];
+    let size = head.length;
+    for (const line of lines) {
+      if (size + 1 + line.length > M27_MAX_CHARS) break;
+      shown.push(line);
+      size += 1 + line.length;
+    }
+    const rest = lines.length - shown.length;
+    const more = rest > 0 ? `\nほか${rest}件は予定一覧で見られます。` : "";
+    const text = lines.length > 0 ? `${head}\n${shown.join("\n")}${more}` : `${label}はありません。`;
     const quickReply = listUri ? [{ label: "予定一覧を開く", uri: listUri }] : undefined;
     return { text, quickReply, flex: scheduleCard(label, days, quickReply ?? []), buttonsInCard: true };
   },
@@ -497,17 +511,21 @@ export const messages = {
     quickReply: settingsUri ? [{ label: "設定する", uri: settingsUri }] : undefined,
   }),
   /** M-22 かぶるかも */
-  m22Maybe: (a: ScheduleEvent, b: ScheduleEvent): OutgoingMessage => {
-    const text = `${formatJp(a.date)}の${a.title}（${spanText(a)}）は、${b.title}（${spanText(b)}）とかぶるかもしれません。`;
+  /** M-22 かぶるかも。相手が何件あっても1通にまとめる（3章。#21） */
+  m22Maybe: (a: ScheduleEvent, ...others: ScheduleEvent[]): OutgoingMessage => {
+    const [b] = others;
+    if (!b) throw new Error("m22Maybe には相手の予定が要ります");
+    const names = others.map((o) => `${o.title}（${spanText(o)}）`).join("、");
+    const text = `${formatJp(a.date)}の${a.title}（${spanText(a)}）は、${names}とかぶるかもしれません。`;
     return {
       text,
       flex: clashCard({
         tone: "maybe",
         title: "かぶるかもしれません",
         newEvent: a,
-        existing: [b],
+        existing: others,
         band: clashBand("maybe", a, b),
-        note: maybeReason(a, b) ?? text,
+        note: others.length === 1 ? (maybeReason(a, b) ?? text) : text,
       }),
     };
   },
