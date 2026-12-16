@@ -203,8 +203,9 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
 
   switch (result.intent) {
     case "planDecided":
-      // 提案が決まったので、もう同意は待たない（同じ予定を2回登録しない）
-      if (proposal) await deps.temp.remove(proposalKey(group));
+      // 提案が決まったので、もう同意は待たない（同じ予定を2回登録しない）。
+      // ほかの人のシフトなど、提案と関係ない予定のときは待ち続ける（#16）
+      if (proposal && decidesProposal(proposal, result)) await deps.temp.remove(proposalKey(group));
       return registerDecided(deps, group, speakerId, m, result);
     case "planProposed":
       await rememberProposal(deps, group, m, result);
@@ -239,6 +240,8 @@ async function registerDecided(
     if (!found.date) continue;
     const targets = found.kind === "shift" ? members.filter((u) => u === speakerId) : members;
     for (const userId of targets) {
+      // このグループから登録した同じ日時の予定がもうあれば、二重に作らない（#14・SPEC_CHANGES #16）
+      if (found.kind !== "shift" && (await hasSameGroupEvent(deps, userId, group.groupId, found))) continue;
       const workplace =
         found.kind === "shift"
           ? ((await deps.users.listWorkplaces(userId)).find((w) => w.groupId === group.groupId) ?? null)
@@ -277,6 +280,23 @@ async function registerDecided(
   }
   await logMessage(deps, { messageId: m.messageId, groupId: group.groupId, userId: speakerId, eventIds });
   for (const [userId, ms] of outbox) await pushTo(deps, userId, ms);
+}
+
+/** その人に、このグループから登録した同じ日・同じ開始時刻・同じ種類の予定がもうあるか */
+async function hasSameGroupEvent(
+  deps: Deps,
+  userId: string,
+  groupId: string,
+  found: AiReadResult["events"][number],
+): Promise<boolean> {
+  return (await deps.events.listByUser(userId)).some(
+    (e) =>
+      e.source.type === "group" &&
+      e.source.groupId === groupId &&
+      e.kind === found.kind &&
+      e.date === found.date &&
+      e.startTime === found.startTime,
+  );
 }
 
 /**
@@ -430,6 +450,12 @@ async function rememberProposal(
     candidates,
   };
   await deps.temp.put(proposalKey(group), value, deps.config.proposalWatchHours * 60 * 60);
+}
+
+/** 決まった予定が、待っている提案の日の予定か（シフトは提案と関係ない） */
+function decidesProposal(proposal: ProposalWatch, result: AiReadResult): boolean {
+  const dates = new Set(proposal.candidates.map((c) => c.date));
+  return result.events.some((e) => e.kind !== "shift" && e.date !== null && dates.has(e.date));
 }
 
 function proposalKey(group: GroupInfo): string {
@@ -681,7 +707,8 @@ async function updateTarget(deps: Deps, group: GroupInfo, result: AiReadResult):
       ? {
           ...e,
           date: found.date ?? e.date,
-          startTime: found.startTime ?? (found.date ? null : e.startTime),
+          // 日付だけの変更（「やっぱり日曜で」）なら、時刻はそのまま（#27）
+          startTime: found.startTime ?? e.startTime,
           endTime: found.endTime ?? (found.startTime ? null : e.endTime),
           vagueTime: found.startTime ? null : (found.vagueTime ?? e.vagueTime),
           place: found.place ?? e.place,
@@ -729,7 +756,14 @@ export async function handleGroupEdit(m: GroupMessage, deps: Deps): Promise<void
     console.error("編集された発言を読めませんでした", e instanceof Error ? e.name : "unknown");
     return;
   }
-  const found = result.intent === "planDecided" ? result.events.find((e) => e.date) : undefined;
+  // 提案への同意で決まった予定は、元の発言が提案のまま。候補が1つなら、その日時に直す（#17）
+  const dated = result.events.filter((e) => e.date);
+  const found =
+    result.intent === "planDecided"
+      ? dated[0]
+      : result.intent === "planProposed" && dated.length === 1
+        ? dated[0]
+        : undefined;
   if (!found?.date) return removeAll();
   for (const e of copies) {
     const updated: ScheduleEvent = {
