@@ -44,7 +44,33 @@ AWS の費用はアカウントの持ち主に請求される。デプロイの�
 
 Lambda・API Gateway・SQS・DynamoDB はどれも使った分だけの料金で、チーム内で試すくらいなら無料枠に収まる見込み。Secrets Manager だけは置いておくだけで月 0.4 ドルほどかかる。
 
-## 毎回：AWS にログインする
+## ふだん：main に入れば自動でデプロイされる（GitHub Actions）
+
+PR を main にマージすると、GitHub Actions の **deploy**（`.github/workflows/deploy.yml`）が、チェックを通したうえで AWS にデプロイする。手でログインしてデプロイする必要はない。
+
+- AWS の鍵は GitHub に置かない。GitHub が毎回その場限りの許可（OIDC）をもらって、役割 `chatdule-github-deploy` で動く。この役割は、このリポジトリの main からしか使えない。
+- `chatdule-github-deploy` にできるのは、CloudFormation に頼むことと、SAM の置き場所（S3）に上げることだけ。Lambda・DynamoDB などは、CloudFormation が役割 `chatdule-cfn-exec` で作る。
+- 動いた結果は GitHub の **Actions** → **deploy** で見る。落ちたら、そのログを見て直す。
+- 手で動かしたいときは **Actions** → **deploy** → **Run workflow**。
+
+### 最初の1回だけ：GitHub から使える役割をつくる
+
+1. 下の「手でデプロイするとき：AWS にログインする」のとおりログインする
+2. このアカウントに GitHub の OIDC プロバイダーがもうあるか確かめる（何か出たら、もうある）
+
+```bash
+aws iam list-open-id-connect-providers --query "OpenIDConnectProviderList[?contains(Arn, 'token.actions.githubusercontent.com')]"
+```
+
+3. 役割をつくる（もうあったときは `CreateOidcProvider=false` にする）
+
+```bash
+aws cloudformation deploy --template-file infra/github-deploy.yaml --stack-name chatdule-github-deploy --region ap-southeast-2 --capabilities CAPABILITY_NAMED_IAM --parameter-overrides CreateOidcProvider=true
+```
+
+4. GitHub のリポジトリの **Settings** → **Secrets and variables** → **Actions** → **Variables** に、`AWS_ACCOUNT_ID`（12桁のアカウント番号）を足す。これがないと deploy は何もしない
+
+## 手でデプロイするとき：AWS にログインする
 
 ```bash
 aws login
@@ -58,7 +84,7 @@ aws sts get-caller-identity
 
 鍵（アクセスキー）はパソコンの外に出さない。GitHub・チャット・AI のツールに貼らないこと。
 
-## デプロイする
+## 手でデプロイする
 
 1. main の最新を取ってきて、チェックが通ることを確かめる
 
