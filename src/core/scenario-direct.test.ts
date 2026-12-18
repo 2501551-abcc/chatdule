@@ -11,6 +11,7 @@ import { findClashes } from "./clash.js";
 import { defaultConfig } from "./config.js";
 import { handleDirectMessage } from "./direct.js";
 import { handleUnsend } from "./group.js";
+import { messages } from "./messages.js";
 import type { OutgoingMessage } from "./ports.js";
 import { handlePostback } from "./postback.js";
 import { fixWeekdays } from "./read.js";
@@ -114,9 +115,17 @@ describe("曜日の直し（read.ts・SPEC_CHANGES #21）", () => {
     const res = fixWeekdays(r("2026-12-15", "2026-12-17"), "土曜から旅行", "2026-12-11");
     expect([res.events[0]?.date, res.events[0]?.endDate]).toEqual(["2026-12-12", "2026-12-14"]);
   });
-  // 仕様があいまい：今日が土曜のとき「土曜18時」は今日にする（AI が来週の土曜と読んでも今日に直す）
-  it("（あいまい）今日が土曜で「土曜18時」なら今日にする", () => {
+  // #31-7 で決めた：今日が土曜のとき「土曜18時」は今日。もう18時を過ぎていたら来週の土曜
+  it("今日が土曜で「土曜18時」なら今日にする（AI が来週の土曜と読んでも直す）", () => {
     expect(fix("2026-12-26", "土曜18時からバイト", "2026-12-19")).toBe("2026-12-19");
+    expect(fixWeekdays(r("2026-12-26"), "土曜18時からバイト", "2026-12-19", "17:59").events[0]?.date).toBe(
+      "2026-12-19",
+    );
+  });
+  it("今日が土曜で、もう18時を過ぎてから「土曜18時」と言ったら来週の土曜にする", () => {
+    expect(fixWeekdays(r("2026-12-19"), "土曜18時からバイト", "2026-12-19", "20:00").events[0]?.date).toBe(
+      "2026-12-26",
+    );
   });
 
   // 直した不具合（#24）： 全角数字の日付「１月９日（土）」を数字の日付と見なさず、次の土曜（12/19）に書き換えてしまう
@@ -158,6 +167,14 @@ describe("かぶりの判定（3章）", () => {
   });
   it("終了＝次の開始なら重ならない（間が短い 0分 だけ）", () => {
     expect(kinds(ev({ eventId: "p", startTime: "22:00", endTime: "23:00" }), [shift])).toEqual(["shortGap"]);
+  });
+  // #31-8 で決めた：間が0分でもお知らせは出す。「0分しかありません」とは言わない
+  it("間が0分のお知らせは「終わってすぐ」と言う", () => {
+    const next = ev({ eventId: "p", title: "カラオケ", startTime: "22:00", endTime: "23:00" });
+    const m = messages.m22ShortGap(shift, next, 0, false);
+    expect(m.text).toBe(`${shift.title}が終わってすぐカラオケです。`);
+    expect(JSON.stringify(m.flex)).toContain("間がありません");
+    expect(messages.m22ShortGap(shift, next, 15, false).text).toContain("15分しかありません");
   });
   it("間が29分なら間が短い、30分ならなし", () => {
     expect(kinds(ev({ eventId: "p", startTime: "22:29", endTime: "23:00" }), [shift])).toEqual(["shortGap"]);
@@ -372,7 +389,8 @@ describe("かぶりのお知らせ（M-04・M-06・M-14・M-22・M-24）", () =>
     expect(maybe.messages).toEqual([]);
   });
 
-  it("（あいまい）M-14 の［参加しない］は、4-1 の表では M-05 だが、今は M-33 を返す", async () => {
+  // #31-6 で決めた：M-14 の［参加しない］は M-33（予定を消したことを知らせる）
+  it("M-14 の［参加しない］は M-33 を返す", async () => {
     const t = createTestDeps({ events: [shift] });
     const tent = ev({
       eventId: "t",
@@ -823,14 +841,15 @@ describe("④ 画面用（LIFF・F-15）", () => {
     expect(res.status).toBe(400);
   });
 
-  it("（あいまい）終了が開始より前（23:00〜01:00）は日をまたぐ予定として受け付ける", async () => {
+  // #31-9 で決めた：今のままでよい
+  it("終了が開始より前（23:00〜01:00）は日をまたぐ予定として受け付ける", async () => {
     const t = createTestDeps();
     expect(
       (await call(t, "POST", "/events", { ...input, startTime: "23:00", endTime: "01:00" })).status,
     ).toBe(200);
   });
 
-  it("（あいまい）過去の日付の予定も追加できる（仕様書に決まりがない）", async () => {
+  it("過去の日付の予定も追加できる（記録として残せる）", async () => {
     const t = createTestDeps();
     expect((await call(t, "POST", "/events", { ...input, date: "2025-01-01" })).status).toBe(200);
   });

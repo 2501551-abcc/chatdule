@@ -8,7 +8,9 @@ type ReadInput = Parameters<Deps["ai"]["readMessage"]>[0];
 /** AI で発言を読み取り、曜日のずれを直して返す */
 export async function readMessage(deps: Deps, input: ReadInput): Promise<AiReadResult> {
   const result = await deps.ai.readMessage(input);
-  return fixWeekdays(withTitles(result), input.text, input.today);
+  const now = deps.now();
+  const nowTime = now.date === input.today ? now.time : null;
+  return fixWeekdays(withTitles(result), input.text, input.today, nowTime);
 }
 
 /** AI が予定の名前を空で返したら、種類から名前を付ける（空だと［はい］で登録できない。#23） */
@@ -58,8 +60,15 @@ export function dateOfWeekday(today: string, weekday: number, text: string): str
 /**
  * 発言に曜日が1つだけ書かれていて、数字の日付や「明日」などが書かれていないのに、
  * AI の日付がその曜日の日付（「来週」「再来週」も見る）と違っていたら、その日付に直す（何日も続く予定は最後の日も同じだけずらす）。
+ * 今日と同じ曜日（土曜に「土曜18時」）は今日。ただし、言った時点でその時刻を過ぎていたら来週にする（#31-7）。
  */
-export function fixWeekdays(result: AiReadResult, text: string, today: string): AiReadResult {
+export function fixWeekdays(
+  result: AiReadResult,
+  text: string,
+  today: string,
+  /** 今の時刻（今日の時刻が過ぎているかを見る。分からなければ null） */
+  nowTime: string | null = null,
+): AiReadResult {
   const days = weekdaysIn(text);
   if (
     days.length !== 1 ||
@@ -68,10 +77,12 @@ export function fixWeekdays(result: AiReadResult, text: string, today: string): 
   )
     return result;
   const weekday = days[0] ?? 0;
-  const right = dateOfWeekday(today, weekday, text);
+  const base = dateOfWeekday(today, weekday, text);
   return {
     ...result,
     events: result.events.map((e) => {
+      const passed = base === today && nowTime !== null && e.startTime !== null && e.startTime < nowTime;
+      const right = passed ? addDays(base, 7) : base;
       if (!e.date || e.date === right) return e;
       const shift = diffDays(e.date, right);
       return { ...e, date: right, endDate: e.endDate ? addDays(e.endDate, shift) : null };

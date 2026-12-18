@@ -308,6 +308,8 @@ export const proposalCandidate = z.object({
 export const proposalWatch = z.object({
   /** 提案した人（分からなければ null） */
   proposerUserId: z.string().nullable(),
+  /** 最初に提案した人。「15か16やね」のように同じ日の言い直しがあっても変えない（決まったら確定にする：#31-1） */
+  firstProposerUserId: z.string().nullable().optional(),
   /** 提案の発言の ID（登録する予定の元の発言になる） */
   messageId: z.string().nullable(),
   /** 提案された日時。「15か16」のように複数のこともある */

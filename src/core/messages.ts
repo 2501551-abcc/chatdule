@@ -536,13 +536,17 @@ export const messages = {
     minutes: number,
     newIsFirst = true,
   ): OutgoingMessage => {
-    const text = `${first.title}が終わってから${second.title}まで${minutes}分しかありません。`;
+    // 間が0分（終わってすぐ次の予定）は「0分しかありません」と言わない（#31-8）
+    const text =
+      minutes === 0
+        ? `${first.title}が終わってすぐ${second.title}です。`
+        : `${first.title}が終わってから${second.title}まで${minutes}分しかありません。`;
     const [a, b] = newIsFirst ? [first, second] : [second, first];
     return {
       text,
       flex: clashCard({
         tone: "shortGap",
-        title: `間が${minutes}分しかありません`,
+        title: minutes === 0 ? "間がありません" : `間が${minutes}分しかありません`,
         newEvent: a,
         existing: [b],
         band: clashBand("shortGap", a, b),

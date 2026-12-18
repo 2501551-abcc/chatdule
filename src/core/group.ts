@@ -172,14 +172,14 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
   if (m.mentionsBot) return openInvite(deps, group, speakerId, m);
 
   // ① 交代の依頼の後の5件：引き受ける言葉（AI には渡さない）
-  const swapHandled = await watchSwaps(deps, group, m);
+  // 交代の引き受けとして使った発言は、提案への同意や参加の返事には使わない（#31-4）
+  if (await watchSwaps(deps, group, m)) return;
 
   // ② 日時の提案への同意（「おk」など。AI には渡さない）で、予定が決まったとする（v1.17）
   if (await agreeToProposal(deps, group, m)) return;
 
   // ③ 仮の予定がある人の、参加する／しない返事（AI には渡さない）
   if (speakerId && (await handleJoinReply(deps, group, speakerId, m))) return;
-  if (swapHandled) return;
 
   // 予定に関する言葉がない発言は AI に渡さず捨てる（本文は保存しない）。
   // ただし提案が出ている間（12時間）は、「15か16やね」のような数字だけの時刻も AI に渡す（Issue #7）
@@ -205,7 +205,14 @@ export async function handleGroupText(m: GroupMessage, deps: Deps): Promise<void
     case "planDecided":
       // 提案が決まったので、もう同意は待たない（同じ予定を2回登録しない）。
       // ほかの人のシフトなど、提案と関係ない予定のときは待ち続ける（#16）
-      if (proposal && decidesProposal(proposal, result)) await deps.temp.remove(proposalKey(group));
+      // 最初に提案した人と、決めた人（「16でいこう」）を確定にする（#31-1）
+      if (proposal && decidesProposal(proposal, result)) {
+        await deps.temp.remove(proposalKey(group));
+        return registerDecided(deps, group, speakerId, m, result, [
+          speakerId,
+          proposal.firstProposerUserId ?? proposal.proposerUserId,
+        ]);
+      }
       return registerDecided(deps, group, speakerId, m, result);
     case "planProposed":
       await rememberProposal(deps, group, m, result);
@@ -444,12 +451,20 @@ async function rememberProposal(
     candidates.push({ title: e.title, kind: e.kind, date: e.date, startTime: e.startTime, place: e.place });
   }
   if (candidates.length === 0) return;
+  // 同じ日の提案の言い直し（「土曜どう？」→「15か16やね」）なら、最初に提案した人を覚えたままにする（#31-1）
+  const before = await openProposal(deps, group);
+  const sameDay = before?.candidates.some((b) => candidates.some((c) => c.date === b.date)) ?? false;
+  const first =
+    sameDay && before ? (before.firstProposerUserId ?? before.proposerUserId) : (m.userId ?? null);
   const value: ProposalWatch = {
     proposerUserId: m.userId ?? null,
+    firstProposerUserId: first,
     messageId: m.messageId ?? null,
     candidates,
   };
   await deps.temp.put(proposalKey(group), value, deps.config.proposalWatchHours * 60 * 60);
+  // 送信取消されたら、待っている提案も消せるように発言の ID を残す（#31-2）
+  await logMessage(deps, { messageId: m.messageId, groupId: group.groupId, userId: m.userId ?? null });
 }
 
 /** 決まった予定が、待っている提案の日の予定か（シフトは提案と関係ない） */
@@ -458,7 +473,7 @@ function decidesProposal(proposal: ProposalWatch, result: AiReadResult): boolean
   return result.events.some((e) => e.kind !== "shift" && e.date !== null && dates.has(e.date));
 }
 
-function proposalKey(group: GroupInfo): string {
+function proposalKey(group: Pick<GroupInfo, "groupId">): string {
   return `proposal-watch#${group.groupId}`;
 }
 
@@ -501,6 +516,7 @@ async function agreeToProposal(deps: Deps, group: GroupInfo, m: GroupMessage): P
   };
   await registerDecided(deps, group, proposerId, { messageId: p.messageId ?? undefined }, result, [
     proposerId,
+    p.firstProposerUserId ?? null,
     replierId,
   ]);
   return true;
@@ -548,6 +564,8 @@ async function openSwapWatch(
   result: AiReadResult,
 ): Promise<void> {
   if (!m.messageId) return;
+  // 交代を見張るのは、だれかがバイト先のグループとして設定したグループだけ（F-12①・#31-5）
+  if (!(await isWorkplaceGroup(deps, group))) return;
   const first = result.events[0];
   const key = `swap#${group.groupId}`;
   const parsed = swapWatchList.safeParse(await deps.temp.get(key));
@@ -562,6 +580,15 @@ async function openSwapWatch(
     acceptors: [],
   });
   await deps.temp.put(key, list, 24 * 60 * 60);
+}
+
+/** Bot の利用者のだれかが、このグループをバイト先のグループとして設定しているか */
+async function isWorkplaceGroup(deps: Deps, group: GroupInfo): Promise<boolean> {
+  for (const userId of group.userIds) {
+    const workplaces = await deps.users.listWorkplaces(userId);
+    if (workplaces.some((w) => w.groupId === group.groupId)) return true;
+  }
+  return false;
 }
 
 /** 依頼した人の、その日のシフト（時刻を決める②と、M-19 で使う） */
@@ -820,6 +847,12 @@ export async function handleLeave(deps: Deps, groupId: string): Promise<void> {
 export async function handleUnsend(deps: Deps, messageId: string): Promise<void> {
   const log = messageLog.safeParse(await deps.temp.take(`msg#${messageId}`));
   if (!log.success) return;
+  // 待っている日時の提案の発言なら、提案も消す（後の「おk」で登録しない：#31-2）
+  if (log.data.groupId) {
+    const key = proposalKey({ groupId: log.data.groupId });
+    const p = proposalWatch.safeParse(await deps.temp.get(key));
+    if (p.success && p.data.messageId === messageId) await deps.temp.remove(key);
+  }
   for (const id of log.data.eventIds) {
     const e = await deps.events.get(id);
     if (e) await removeWithNotice(deps, e, "元の発言が送信取消された");
