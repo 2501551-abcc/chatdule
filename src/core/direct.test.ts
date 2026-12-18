@@ -161,6 +161,33 @@ describe("1対1トーク", () => {
     expect(t.events.all()).toHaveLength(1);
   });
 
+  // 直した不具合（実機テスト 1-20）：［同じ］でまとめたとき、残す予定に場所がなければ新しい方の場所を入れる
+  it("［同じ］でまとめるとき、残す予定にない場所・終わりの時刻を書き写す", async () => {
+    const lunch = makeEvent({
+      eventId: "p1",
+      userId: "U1",
+      title: "昼ごはん",
+      date: "2026-11-22",
+      startTime: "12:00",
+      endTime: null,
+      place: null,
+    });
+    const t = createTestDeps({
+      events: [lunch],
+      reads: {
+        "日曜12時から13時 博多で昼ごはん": readResult("planDecided", [
+          { title: "昼ごはん", date: "2026-11-22", startTime: "12:00", endTime: "13:00", place: "博多" },
+        ]),
+      },
+    });
+    await handleDirectMessage(text("日曜12時から13時 博多で昼ごはん"), t.deps);
+    await handlePostback({ userId: "U1", data: t.button("はい"), replyToken: "r" }, t.deps);
+    await handlePostback({ userId: "U1", data: t.button("同じ"), replyToken: "r" }, t.deps);
+    expect(t.events.all()).toEqual([
+      expect.objectContaining({ eventId: "p1", place: "博多", startTime: "12:00", endTime: "13:00" }),
+    ]);
+  });
+
   it("送信取消されたら、その発言から作った確認待ちを消す（F-21）", async () => {
     const { handleUnsend } = await import("./group.js");
     const t = createTestDeps();

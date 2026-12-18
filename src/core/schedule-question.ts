@@ -1,7 +1,8 @@
 // 「明日の予定」「来週のシフト」「12/20の予定は？」のような、予定を聞く言葉を読む。担当：B
 // 決まった言い方だけを読むので AI は使わない（すぐ答えられて、AI の料金もかからない）。
 // 仕様書にない（2026/12/11 リーダー確認済み）。
-import { addDays, diffDays, weekdayOf } from "../shared/index.js";
+import { addDays, diffDays, formatJp, weekdayOf } from "../shared/index.js";
+import { dateOfWeekday } from "./read.js";
 
 export interface ScheduleQuestion {
   /** 「明日」「来週」「12/20(日)」など、答えの見出しに使う言葉 */
@@ -12,15 +13,19 @@ export interface ScheduleQuestion {
   shiftOnly: boolean;
 }
 
+// 「土曜の予定」「来週の土曜日の予定」「19日の予定」も読む（実機テスト 1-27）
 const PATTERN =
-  /^(今日|きょう|本日|明日|あした|あす|明後日|あさって|今週|来週|今月|(\d{1,2})[/月](\d{1,2})日?)(?:の|は)?(予定|よてい|シフト)(?:は|って|を?教えて|ある|ある？)?[?？!！。]*$/;
+  /^(?<word>今日|きょう|本日|明日|あした|あす|明後日|あさって|今週|来週|今月|(?<month>\d{1,2})[/月](?<day>\d{1,2})日?|(?<onlyDay>\d{1,2})日|(?<weeks>(?:再?来週)の?)?(?<weekday>[日月火水木金土])曜日?)(?:の|は)?(?<what>予定|よてい|シフト)(?:は|って|を?教えて|ある|ある？)?[?？!！。]*$/;
+
+const WEEKDAY_CHARS = "日月火水木金土";
 
 export function parseScheduleQuestion(text: string, today: string): ScheduleQuestion | null {
   const t = text.normalize("NFKC").replace(/\s/g, "");
   const m = PATTERN.exec(t);
   if (!m) return null;
-  const word = m[1] ?? "";
-  const shiftOnly = m[4] === "シフト";
+  const g = m.groups ?? {};
+  const word = g["word"] ?? "";
+  const shiftOnly = g["what"] === "シフト";
   const ask = (label: string, from: string, to: string) => ({ label, from, to, shiftOnly });
   const w = weekdayOf(today); // 0 が日曜
   switch (word) {
@@ -48,8 +53,26 @@ export function parseScheduleQuestion(text: string, today: string): ScheduleQues
       return ask("今月", today, addDays(next, -1));
     }
   }
-  const month = Number(m[2]);
-  const day = Number(m[3]);
+  // 「土曜」「来週の土曜日」：その曜日の日（今日と同じ曜日なら今日）
+  if (g["weekday"]) {
+    const date = dateOfWeekday(today, WEEKDAY_CHARS.indexOf(g["weekday"]), g["weeks"] ?? "");
+    return ask(formatJp(date), date, date);
+  }
+  // 「19日」：今月のその日。もう過ぎていれば来月
+  if (g["onlyDay"]) {
+    const d = Number(g["onlyDay"]);
+    if (d < 1 || d > 31) return null;
+    const [y, mo] = today.split("-").map(Number) as [number, number];
+    const pick = (yy: number, mm: number) =>
+      `${yy}-${String(mm).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+    let date = pick(y, mo);
+    if (d < Number(today.slice(8, 10))) date = mo === 12 ? pick(y + 1, 1) : pick(y, mo + 1);
+    // 存在しない日（31日がない月など）は読まない
+    if (addDays(addDays(date, 1), -1) !== date) return null;
+    return ask(formatJp(date), date, date);
+  }
+  const month = Number(g["month"]);
+  const day = Number(g["day"]);
   if (!month || !day || month > 12 || day > 31) return null;
   const year = Number(today.slice(0, 4));
   const make = (y: number) => `${y}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;

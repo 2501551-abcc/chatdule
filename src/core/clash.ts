@@ -117,11 +117,20 @@ function openEndMaybe(a: Span, b: Span, config: ScheduleConfig): boolean {
 }
 
 function shortGap(a: Span, b: Span, other: ScheduleEvent, config: ScheduleConfig): Clash | null {
-  // 両方とも始まりと終わりが分かるときだけ（前の予定の終わりが分からないときは出さない）
-  if (a.type !== "exact" || b.type !== "exact") return null;
-  const targetFirst = a.end <= b.start;
-  const gap = targetFirst ? b.start - a.end : a.start - b.end;
-  if (gap < 0 || gap >= config.shortGapMinutes) return null;
+  // 前の予定の終わりと、後の予定の始まりが分かるときだけ。後の予定は終わり未定でもよい
+  // （「23時15分から銭湯」のような終わり未定の予定でも、前の予定との間は分かる。実機テスト 1-12）。
+  // 前の予定の終わりが分からないときは出さない
+  const gapOf = (first: Span, second: Span): number | null =>
+    first.type === "exact" &&
+    (second.type === "exact" || second.type === "openEnd") &&
+    first.end <= second.start
+      ? second.start - first.end
+      : null;
+  const afterTarget = gapOf(a, b);
+  const beforeTarget = gapOf(b, a);
+  const targetFirst = afterTarget !== null;
+  const gap = afterTarget ?? beforeTarget;
+  if (gap === null || gap >= config.shortGapMinutes) return null;
   return {
     kind: "shortGap",
     with: other,

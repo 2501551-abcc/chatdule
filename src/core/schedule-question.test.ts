@@ -17,6 +17,13 @@ describe("予定を聞く言葉", () => {
     ["12/20の予定", "12/20", "2026-12-20", "2026-12-20"],
     ["１２月２０日の予定", "12/20", "2026-12-20", "2026-12-20"],
     ["1/5の予定", "1/5", "2027-01-05", "2027-01-05"],
+    // 直した不具合（実機テスト 1-27）：曜日・日だけの聞き方も読む
+    ["土曜の予定", "12/12(土)", "2026-12-12", "2026-12-12"],
+    ["土曜日の予定は？", "12/12(土)", "2026-12-12", "2026-12-12"],
+    ["金曜の予定", "12/11(金)", "2026-12-11", "2026-12-11"],
+    ["来週の土曜の予定", "12/19(土)", "2026-12-19", "2026-12-19"],
+    ["19日の予定は？", "12/19(土)", "2026-12-19", "2026-12-19"],
+    ["5日の予定", "1/5(火)", "2027-01-05", "2027-01-05"],
   ])("「%s」は %s（%s〜%s）", (text, label, from, to) => {
     expect(parseScheduleQuestion(text, today)).toMatchObject({ label, from, to, shiftOnly: false });
   });
@@ -29,6 +36,8 @@ describe("予定を聞く言葉", () => {
     expect(parseScheduleQuestion("明日18時から22時バイト", today)).toBeNull();
     expect(parseScheduleQuestion("明日の予定キャンセルになった", today)).toBeNull();
     expect(parseScheduleQuestion("2/30の予定", today)).toBeNull();
+    expect(parseScheduleQuestion("土曜18時から予定", today)).toBeNull();
+    expect(parseScheduleQuestion("45日の予定", today)).toBeNull();
   });
 
   it("トークで「明日の予定」と聞くと、明日の予定を答える（AI は使わない）", async () => {
