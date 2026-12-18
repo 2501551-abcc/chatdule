@@ -3,7 +3,7 @@
 // ボタンの data は「pendingId:何番目のボタンか」（postback.ts で読む）。
 import { formatJp, weekdayJp, type ScheduleEvent } from "../shared/index.js";
 import type { FreeTimeResult } from "./free-time.js";
-import { freeTimeCard, scheduleCard, withCard } from "./cards.js";
+import { cutText, freeTimeCard, scheduleCard, withCard } from "./cards.js";
 import { bandText, clashBand, clashCard } from "./clash-card.js";
 import type { OutgoingMessage } from "./ports.js";
 
@@ -68,7 +68,7 @@ function maybeReason(a: ScheduleEvent, b: ScheduleEvent): string | null {
 
 /** 2つ（はい・いいえ など）のボタン */
 const buttons = (pendingId: string, labels: string[]) =>
-  labels.map((label, i) => ({ label: label.slice(0, 20), data: `${pendingId}:${i}` }));
+  labels.map((label, i) => ({ label: cutText(label, 20), data: `${pendingId}:${i}` }));
 
 /** 時間（分）を「1時間30分」「45分」に */
 export function durationText(minutes: number): string {
@@ -296,7 +296,7 @@ export const messages = {
     return withCard(
       {
         text: "どのグループのみんなの空き時間を出しますか？",
-        quickReply: groups.map((g) => ({ label: g.name.slice(0, 20), uri: g.uri })),
+        quickReply: groups.map((g) => ({ label: cutText(g.name, 20), uri: g.uri })),
       },
       "みんなの空き時間",
       [
@@ -381,7 +381,7 @@ export const messages = {
       // グループ名は長いことがある（名前のないグループはメンバーの名前が並ぶ）ので、見出しには入れない
       tentative ? "グループの予定（仮）" : "グループの予定を登録しました",
       [
-        `${groupName.length > 20 ? `${groupName.slice(0, 20)}…` : groupName}から`,
+        `${cutText(groupName, 20) === groupName ? groupName : `${cutText(groupName, 20)}…`}から`,
         e.title,
         e.startTime && e.endTime && !(e.endDate && e.endDate !== e.date)
           ? `${formatJp(e.date)} ${e.startTime}〜${e.endTime}`
@@ -437,7 +437,7 @@ export const messages = {
       },
       "招待が来ています",
       [
-        `${groupName.length > 20 ? `${groupName.slice(0, 20)}…` : groupName}から`,
+        `${cutText(groupName, 20) === groupName ? groupName : `${cutText(groupName, 20)}…`}から`,
         e.title,
         cardWhen(e),
         ...(e.place ? [`場所：${e.place}`] : []),

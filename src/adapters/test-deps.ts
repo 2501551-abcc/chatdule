@@ -1,5 +1,5 @@
 // テストと npm run fake 用に、見本（AI・LINE・DB）を全部差し込んだ Deps を作る。
-import type { AiReadResult, ScheduleEvent } from "../shared/index.js";
+import { toEpochSeconds, type AiReadResult, type ScheduleEvent } from "../shared/index.js";
 import { defaultConfig } from "../core/config.js";
 import type { Deps } from "../core/ports.js";
 import { createConsoleMessenger } from "./console-messenger.js";
@@ -47,7 +47,12 @@ export function createTestDeps(
   const messenger = createConsoleMessenger(opts.print ?? (() => undefined));
   const events = createMemoryEventStore(opts.events ?? []);
   const users = createMemoryUserStore();
-  const temp = createMemoryTempStore();
+  // 今の時刻。setNow で進められる（一時的な値の期限切れを確かめるため）
+  let current = opts.now ?? { date: "2026-11-18", time: "09:00" };
+  const setNow = (date: string, time: string) => {
+    current = { date, time };
+  };
+  const temp = createMemoryTempStore(() => toEpochSeconds(current.date, current.time));
   const deps: Deps = {
     ai: {
       ...fake,
@@ -59,7 +64,7 @@ export function createTestDeps(
     users,
     temp,
     messenger,
-    now: () => opts.now ?? { date: "2026-11-18", time: "09:00" },
+    now: () => current,
     newId: () => `id${++n}`,
     config: defaultConfig,
     liffId: null,
@@ -77,5 +82,5 @@ export function createTestDeps(
   const addUser = async (userId: string) => {
     await users.saveUser({ userId, displayName: "", calendarToken: `tok-${userId}`, blocked: false });
   };
-  return { deps, messenger, events, users, temp, button, addUser };
+  return { deps, messenger, events, users, temp, button, addUser, setNow };
 }

@@ -107,10 +107,16 @@ describe("DynamoDB：一時的な値の期限（TTL の削除は最大 48 時間
     expect(await store.get("z")).toBe(0);
   });
 
-  it("（参考）メモリの見本は期限を見ないので、期限切れのふるまいは見本では確かめられない", async () => {
-    const mem = createMemoryTempStore();
-    await mem.put("p1", { a: 1 }, 0);
+  // 直したリスク（#30-4）：メモリの見本も DynamoDB と同じに期限を見る
+  it("メモリの見本も、期限を過ぎた値は無いものとする（DynamoDB と同じ）", async () => {
+    let now = 1000;
+    const mem = createMemoryTempStore(() => now);
+    await mem.put("p1", { a: 1 }, 60);
+    now = 1060;
     expect(await mem.get("p1")).toEqual({ a: 1 });
+    now = 1061;
+    expect(await mem.get("p1")).toBeNull();
+    expect(await mem.take("p1")).toBeNull();
   });
 });
 

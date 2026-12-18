@@ -1,7 +1,11 @@
 // LINE の代わり。送るはずのメッセージを画面に出す（npm run fake とテスト用）。
+// Lambda の上（USE_FAKES=true）では hideBody にして、本文をログに出さない（仕様書 6章・#30-8）。
 import type { Messenger, OutgoingMessage } from "../core/ports.js";
 
-export function createConsoleMessenger(print: (line: string) => void = console.log): Messenger & {
+export function createConsoleMessenger(
+  print: (line: string) => void = console.log,
+  opts: { hideBody?: boolean } = {},
+): Messenger & {
   last(): OutgoingMessage | undefined;
   /** 送ったメッセージ（宛先つき） */
   sent: { to: string; kind: "reply" | "push"; message: OutgoingMessage }[];
@@ -16,6 +20,13 @@ export function createConsoleMessenger(print: (line: string) => void = console.l
   const show = (kind: "reply" | "push", to: string, ms: OutgoingMessage[]) => {
     for (const m of ms) {
       sent.push({ to, kind, message: m });
+      if (opts.hideBody) {
+        // 宛先（LINE のユーザーID）も本文も出さない。送ったことと長さだけ
+        print(
+          `Bot（${kind === "reply" ? "応答" : "プッシュ"}）${m.text.length}文字${m.flex ? "・カード" : ""}`,
+        );
+        continue;
+      }
       print(`\n🤖 Bot（${kind === "reply" ? "応答" : "プッシュ"} → ${to}）\n${m.text}`);
       if (m.flex) print("（カードの形で表示されます）");
       if (m.quickReply) print(m.quickReply.map((q) => `［${q.label}］`).join(" "));

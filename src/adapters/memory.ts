@@ -1,5 +1,11 @@
 // DB の代わり（メモリ上）。手元での確認（npm run fake）とテスト用。本番は dynamodb.ts。
-import type { BotUser, GroupInfo, ScheduleEvent, Workplace } from "../shared/index.js";
+import {
+  nowEpochSeconds,
+  type BotUser,
+  type GroupInfo,
+  type ScheduleEvent,
+  type Workplace,
+} from "../shared/index.js";
 import type { EventStore, TempStore, UserStore } from "../core/ports.js";
 
 export function createMemoryEventStore(
@@ -62,24 +68,38 @@ export function createMemoryUserStore(): UserStore {
   };
 }
 
-/** 期限は見ない（手元とテストでは十分なため） */
-export function createMemoryTempStore(): TempStore & { keys(): string[] } {
-  const map = new Map<string, unknown>();
+/**
+ * 期限も DynamoDB（dynamodb.ts の createDynamoTempStore）と同じに見る：expiresAt を過ぎたら無いものとする（#30-4）。
+ * clock は今の時刻（1970年からの秒）。テストでは時計を進めて期限切れを確かめる
+ */
+export function createMemoryTempStore(
+  clock: () => number = () => nowEpochSeconds(),
+): TempStore & { keys(): string[] } {
+  const map = new Map<string, { value: unknown; expiresAt: number }>();
+  const read = (key: string): unknown => {
+    const item = map.get(key);
+    if (!item) return null;
+    if (item.expiresAt < clock()) {
+      map.delete(key);
+      return null;
+    }
+    return item.value;
+  };
   return {
-    async put(key, value) {
-      map.set(key, structuredClone(value));
+    async put(key, value, ttlSeconds) {
+      map.set(key, { value: structuredClone(value), expiresAt: clock() + ttlSeconds });
     },
     async get(key) {
-      return map.get(key) ?? null;
+      return read(key);
     },
     async take(key) {
-      const v = map.get(key) ?? null;
+      const v = read(key);
       map.delete(key);
       return v;
     },
     async remove(key) {
       map.delete(key);
     },
-    keys: () => [...map.keys()],
+    keys: () => [...map.keys()].filter((k) => read(k) !== null),
   };
 }

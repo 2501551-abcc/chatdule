@@ -12,6 +12,7 @@ import {
   handleUnsend,
 } from "../../core/group.js";
 import { handlePostback } from "../../core/postback.js";
+import { createHash } from "node:crypto";
 import type { Deps, Messenger } from "../../core/ports.js";
 import { lineEvent, type LineEvent } from "../../shared/index.js";
 
@@ -131,18 +132,43 @@ export function tolerantMessenger(messenger: Messenger): Messenger {
     async reply(token, messages) {
       await messenger.reply(token, messages).catch((e: unknown) => warn("返信", e));
     },
-    async push(to, messages) {
-      await messenger.push(to, messages).catch((e: unknown) => warn("お知らせ", e));
+    async push(to, messages, opts) {
+      await messenger.push(to, messages, opts).catch((e: unknown) => warn("お知らせ", e));
+    },
+  };
+}
+
+/** 文字から決まった UUID を作る（同じ文字なら同じ UUID。X-Line-Retry-Key に使う） */
+export function uuidFrom(text: string): string {
+  const h = createHash("sha256").update(text).digest("hex");
+  // UUID の形（バージョン 4・variant 10 の印を入れる）
+  const variant = ((parseInt(h.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
+
+/**
+ * プッシュに再送キーを付ける（#30-1）。キーは「LINE のイベントの ID」と「そのイベントで何通目か」から作るので、
+ * SQS が同じイベントをやり直しても、もう届いたお知らせは LINE が送らない（月の通数も増えない）。
+ */
+export function withRetryKeys(messenger: Messenger, webhookEventId: string | undefined): Messenger {
+  if (!webhookEventId) return messenger;
+  let n = 0;
+  return {
+    ...messenger,
+    async push(to, messages, opts) {
+      n += 1;
+      await messenger.push(to, messages, { retryKey: uuidFrom(`${webhookEventId}:${n}`), ...opts });
     },
   };
 }
 
 export async function processRecords(event: SqsEvent, deps: Deps): Promise<SqsBatchResult> {
   const failures: SqsBatchResult["batchItemFailures"] = [];
-  const safeDeps: Deps = { ...deps, messenger: tolerantMessenger(deps.messenger) };
   for (const record of event.Records) {
     try {
-      await processLineEvent(lineEvent.parse(JSON.parse(record.body)), safeDeps);
+      const e = lineEvent.parse(JSON.parse(record.body));
+      const messenger = tolerantMessenger(withRetryKeys(deps.messenger, e.webhookEventId));
+      await processLineEvent(e, { ...deps, messenger });
     } catch (e) {
       console.error("処理で失敗しました", record.messageId, e instanceof Error ? e.message : "unknown");
       failures.push({ itemIdentifier: record.messageId });

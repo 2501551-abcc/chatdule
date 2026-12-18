@@ -86,4 +86,22 @@ describe("カード（Flex）が断られたとき", () => {
     expect(bodies).toHaveLength(2);
     expect(bodies[1]).toEqual({ replyToken: "R1", messages: [{ type: "text", text: "かぶってます" }] });
   });
+
+  // 直したリスク（#30-1）：再送キー
+  it("再送キーがあれば X-Line-Retry-Key で送る。409（もう送ってある）は成功とする", async () => {
+    const { fn, calls } = recordingFetch(409);
+    const messenger = createLineMessenger("token", fn);
+    const key = "123e4567-e89b-42d3-a456-426614174000";
+    await expect(
+      messenger.push("U1", [{ text: "登録しました" }], { retryKey: key }),
+    ).resolves.toBeUndefined();
+    expect(new Headers(calls[0]?.init.headers).get("X-Line-Retry-Key")).toBe(key);
+  });
+
+  it("再送キーがなければ付けない。409 はエラーのまま", async () => {
+    const { fn, calls } = recordingFetch(409);
+    const messenger = createLineMessenger("token", fn);
+    await expect(messenger.push("U1", [{ text: "登録しました" }])).rejects.toThrow();
+    expect(new Headers(calls[0]?.init.headers).get("X-Line-Retry-Key")).toBeNull();
+  });
 });

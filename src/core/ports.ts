@@ -99,8 +99,11 @@ export interface OutgoingMessage {
 export interface Messenger {
   /** 応答メッセージ（無料） */
   reply(replyToken: string, messages: OutgoingMessage[]): Promise<void>;
-  /** プッシュメッセージ（月の通数に数えられる） */
-  push(userId: string, messages: OutgoingMessage[]): Promise<void>;
+  /**
+   * プッシュメッセージ（月の通数に数えられる）。
+   * retryKey（UUID）を付けると、同じキーで2回目に送ったものは LINE が送らない（処理のやり直しで二重に届かない）
+   */
+  push(userId: string, messages: OutgoingMessage[], opts?: { retryKey?: string }): Promise<void>;
   /** 送られた画像・ファイルの中身 */
   getContent(messageId: string): Promise<ContentFile>;
   /** その人がグループのメンバーか（F-13。登録のたびに確かめる） */

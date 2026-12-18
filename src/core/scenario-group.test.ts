@@ -83,6 +83,17 @@ describe("提案への同意（Issue #5・v1.17）", () => {
     expect(t.pushed("U3")).toEqual([expect.stringContaining("仮の予定として入れています。参加しますか？")]);
   });
 
+  // 直したリスク（#30-4）：期限を見本でも確かめる
+  it("提案から12時間を過ぎた「おk」では登録しない", async () => {
+    const t = await setup({ [P]: karaoke });
+    await t.say({ userId: "U1", text: P, messageId: "p1" });
+    t.setNow("2026-11-18", "21:00"); // ちょうど12時間後はまだ待つ
+    expect(await t.temp.get(`proposal-watch#${G}`)).toBeTruthy();
+    t.setNow("2026-11-18", "21:01");
+    await t.say({ userId: "U2", text: "おk", messageId: "a1" });
+    expect(t.events.all()).toHaveLength(0);
+  });
+
   it("提案した本人の「OK」では決めない。その後のほかの人の「いいよ」で決まる", async () => {
     const t = await setup({ [P]: karaoke });
     await t.say({ userId: "U1", text: P, messageId: "p1" });
