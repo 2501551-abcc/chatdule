@@ -102,6 +102,17 @@ export async function handlePostback(
       if (choice !== 0) return;
       const drop = await deps.events.get(action.dropEventId);
       if (!drop || drop.userId !== userId) return;
+      // 残す予定に足りないこと（場所・終わりの時刻）は、消す予定から書き写す（実機テスト 1-20）
+      const keep = await deps.events.get(action.keepEventId);
+      if (keep && keep.userId === userId) {
+        const endFromDrop = keep.endTime === null && drop.endTime !== null;
+        await deps.events.save({
+          ...keep,
+          place: keep.place ?? drop.place,
+          endTime: endFromDrop ? drop.endTime : keep.endTime,
+          endDate: endFromDrop ? drop.endDate : keep.endDate,
+        });
+      }
       await deps.events.remove(drop.eventId);
       return send([messages.m33Removed(drop, "同じ予定なので1つにまとめた", liffUri(deps, "/events"))]);
     }

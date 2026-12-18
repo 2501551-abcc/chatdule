@@ -81,10 +81,10 @@ describe("findClashes（終わり未定）", () => {
       "「バイト」（21:00〜）の終わりが未定のため、22:00より前に終わるか分かりません",
     );
   });
-  it("終わり未定の予定の開始が相手の終了と同じならかぶらない", () => {
+  it("終わり未定の予定の開始が相手の終了と同じならかぶらない（間が0分として知らせる：v1.19）", () => {
     const shift = makeEvent({ eventId: "s", kind: "shift", startTime: "10:00", endTime: "13:00" });
     const play = makeEvent({ eventId: "p", startTime: "13:00", endTime: null });
-    expect(findClashes(play, [shift])).toEqual([]);
+    expect(findClashes(play, [shift]).map((c) => [c.kind, c.gapMinutes])).toEqual([["shortGap", 0]]);
   });
 });
 
@@ -237,9 +237,24 @@ describe("findClashes（間が短い）", () => {
     const result = findClashes(play, [shift], { ...defaultConfig, shortGapMinutes: 60 });
     expect(result.map((c) => c.gapMinutes)).toEqual([30]);
   });
-  it("後の予定の終わりが分からなくても、前の予定の終わりが分かれば間が短いは出さない（両方の終わりが必要）", () => {
+  // 直した不具合（実機テスト 1-12）：後の予定が終わり未定（「23時15分から銭湯」）でも、前の予定との間は分かるので知らせる
+  it("後の予定の終わりが分からなくても、前の予定の終わりが分かれば間が短いを出す", () => {
     const play = makeEvent({ eventId: "p", startTime: "13:10", endTime: null });
-    expect(findClashes(play, [shift])).toEqual([]);
+    expect(findClashes(play, [shift])).toEqual([
+      { kind: "shortGap", with: shift, gapMinutes: 10, order: "otherFirst" },
+    ]);
+  });
+  it("前の予定（すでにある予定）が終わり未定なら、間が短いは出さない", () => {
+    const open = makeEvent({ eventId: "o", startTime: "06:00", endTime: null });
+    const play = makeEvent({ eventId: "p", startTime: "09:30", endTime: "10:00" });
+    expect(findClashes(play, [open])).toEqual([]);
+  });
+  it("新しい予定が先で、後のすでにある予定が終わり未定でも間が短いを出す", () => {
+    const later = makeEvent({ eventId: "l", startTime: "15:10", endTime: null });
+    const play = makeEvent({ eventId: "p", startTime: "14:00", endTime: "15:00" });
+    expect(findClashes(play, [later])).toEqual([
+      { kind: "shortGap", with: later, gapMinutes: 10, order: "targetFirst" },
+    ]);
   });
   it("日をまたいでも間を数える（夜勤の終わり 5:00 と 5:15 の予定）", () => {
     const night = makeEvent({ eventId: "n", kind: "shift", startTime: "22:00", endTime: "05:00" });
