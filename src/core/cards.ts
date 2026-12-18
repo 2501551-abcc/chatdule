@@ -7,9 +7,26 @@ import type { FlexContainer, MessageAction, OutgoingMessage } from "./ports.js";
 
 const GREEN = "#06C755";
 
+/**
+ * 文字を max 文字までに切る。絵文字（「👨‍👩‍👧」のように何文字かでできているものも）を途中で切らない（#30-5）。
+ * 長さは見た目の1文字ではなく、JavaScript の文字数（絵文字は2以上）で数える（LINE の上限を超えない、厳しいほうの数え方）
+ */
+export function cutText(text: string, max: number): string {
+  if (text.length <= max) return text;
+  let out = "";
+  let used = 0;
+  for (const { segment } of new Intl.Segmenter("ja", { granularity: "grapheme" }).segment(text)) {
+    const size = segment.length;
+    if (used + size > max) break;
+    out += segment;
+    used += size;
+  }
+  return out;
+}
+
 /** Flex Message のボタンの形（ラベルは20文字まで） */
 export function flexAction(q: MessageAction): Record<string, unknown> {
-  const label = q.label.slice(0, 20);
+  const label = cutText(q.label, 20);
   if ("uri" in q) return { type: "uri", label, uri: q.uri };
   if ("text" in q) return { type: "message", label, text: q.text };
   return { type: "postback", label, data: q.data, displayText: q.displayText ?? label };

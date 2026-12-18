@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { EventStore, UserStore } from "../../core/ports.js";
 import { makeEvent } from "../../core/test-helpers.js";
 import type { BotUser, ScheduleEvent } from "../../shared/index.js";
-import { serveCalendar, tokenFromPath, type CalendarDeps } from "./index.js";
+import { handler, serveCalendar, tokenFromPath, type CalendarDeps } from "./index.js";
 
 const STAMP = "20261210T000000Z";
 
@@ -89,5 +89,24 @@ describe("tokenFromPath", () => {
 
   it("パスに文字列がなければ空になる", () => {
     expect(tokenFromPath(undefined)).toBe("");
+  });
+});
+
+// 直したリスク（#30-6）：失敗したらログに残して Lambda のエラーにする（アラームが鳴る）。購読URLの文字列は出さない
+describe("③ カレンダーの失敗", () => {
+  it("DB に届かないときは、購読URLの文字列を出さずにログに残し、エラーにする", async () => {
+    const err = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const saved = process.env["EVENTS_TABLE"];
+    delete process.env["EVENTS_TABLE"];
+    try {
+      await expect(handler({ pathParameters: { token: "secret-token.ics" } })).rejects.toThrow(
+        "カレンダーを返せませんでした",
+      );
+      expect(err).toHaveBeenCalled();
+      expect(err.mock.calls.flat().join(" ")).not.toContain("secret-token");
+    } finally {
+      if (saved !== undefined) process.env["EVENTS_TABLE"] = saved;
+      err.mockRestore();
+    }
   });
 });

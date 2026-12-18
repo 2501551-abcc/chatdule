@@ -83,11 +83,22 @@ let ready: Promise<ApiDeps> | undefined;
 async function build(): Promise<ApiDeps> {
   const env = await loadEnvWithSecrets();
   const channelId = env.LIFF_CHANNEL_ID ?? "";
+  // 設定し忘れると LIFF の読み書きがすべて 401 になるので、ログで気づけるようにする（#30-7）
+  const noChannel = !channelId && env.USE_FAKES === "false";
+  const warnNoChannel = () =>
+    console.error(
+      "LIFF_CHANNEL_ID がありません。LIFF の画面からの読み書きはすべて 401 になります（LiffChannelId を入れてデプロイしてください）",
+    );
+  if (noChannel) warnNoChannel();
   const liffId = env.LIFF_ID ?? "";
   let html: string | undefined;
   return {
     deps: createDeps(env),
-    verify: (idToken) => (channelId ? verifyIdToken(idToken, channelId) : Promise.resolve(null)),
+    verify: (idToken) => {
+      if (channelId) return verifyIdToken(idToken, channelId);
+      if (noChannel) warnNoChannel();
+      return Promise.resolve(null);
+    },
     page: async () => {
       html ??= (await readFile(new URL("./index.html", import.meta.url), "utf8")).replaceAll(
         "__LIFF_ID__",

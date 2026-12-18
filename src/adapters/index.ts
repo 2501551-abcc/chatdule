@@ -36,7 +36,8 @@ export function createDeps(env: NodeJS.ProcessEnv = process.env): Deps {
       events: createMemoryEventStore(),
       users: createMemoryUserStore(),
       temp: createMemoryTempStore(),
-      messenger: createConsoleMessenger(),
+      // Lambda の上では本文をログに出さない（#30-8）
+      messenger: createConsoleMessenger(console.log, { hideBody: Boolean(env.AWS_LAMBDA_FUNCTION_NAME) }),
     };
   }
   const db = createDocClient();

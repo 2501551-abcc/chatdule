@@ -424,6 +424,30 @@ describe("交代（F-05・F-24）", () => {
   });
 });
 
+describe("交代の転送の期限（F-24：10分）", () => {
+  // 直したリスク（#30-4）：期限を見本でも確かめる
+  it("10分を過ぎて転送された発言は、交代の内容として読まない", async () => {
+    const { handleDirectMessage } = await import("./direct.js");
+    const request = readResult("swapRequest", [{ title: "シフト", kind: "shift", date: "2026-11-21" }]);
+    const t = await setup({
+      "土曜代われる人いる？": request,
+      土曜は17時から21時です: readResult("planDecided", [
+        { title: "シフト", kind: "shift", date: "2026-11-21", startTime: "17:00", endTime: "21:00" },
+      ]),
+    });
+    await workplaceGroup(t);
+    await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
+    await handleGroupText(say("U2", "いけます", "m2"), t.deps);
+    expect(t.messenger.last()?.text).toContain("10分以内にここに転送してください");
+    t.setNow("2026-11-18", "09:11");
+    await handleDirectMessage(
+      { userId: "U2", replyToken: "r", messageId: "d1", type: "text", text: "土曜は17時から21時です" },
+      t.deps,
+    );
+    expect(t.messenger.last()?.text).not.toContain("に入る、で合っていますか？");
+  });
+});
+
 describe("交代の転送に時刻がないとき（M-25b）", () => {
   const request = readResult("swapRequest", [{ title: "シフト", kind: "shift", date: "2026-11-21" }]);
 

@@ -69,5 +69,12 @@ export async function handler(event: {
   pathParameters?: Record<string, string | undefined>;
 }): Promise<CalendarResult> {
   const token = tokenFromPath(event.pathParameters?.["token"]);
-  return serveCalendar(token, { ...getStores(), stamp: utcStampFromJst(nowJst()) });
+  try {
+    return await serveCalendar(token, { ...getStores(), stamp: utcStampFromJst(nowJst()) });
+  } catch (e) {
+    // 失敗はログに残し（購読URLの文字列やエラーの本文は出さない）、Lambda のエラーにしてアラームで知らせる（#30-6）
+    storesCache = undefined;
+    console.error("カレンダーを返せませんでした", e instanceof Error ? e.name : "unknown");
+    throw new Error("カレンダーを返せませんでした");
+  }
 }
