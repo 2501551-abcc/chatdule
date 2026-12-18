@@ -1,6 +1,6 @@
 // グループの発言の流れのテスト（仕様書 F-03・F-05・F-19・F-22・F-23）
 import { describe, expect, it } from "vitest";
-import type { AiReadResult } from "../shared/index.js";
+import type { AiReadResult, Workplace } from "../shared/index.js";
 import { createTestDeps, readResult } from "../adapters/test-deps.js";
 import { handleGroupEdit, handleGroupText, handleJoin, handleMemberLeft, handleUnsend } from "./group.js";
 import { handlePostback } from "./postback.js";
@@ -353,6 +353,17 @@ describe("提案が出ている間は、数字だけの時刻も AI に渡す（
   });
 });
 
+/** U1 がこのグループをバイト先のグループとして設定する（交代を見張るのはバイト先のグループだけ：#31-5） */
+async function workplaceGroup(t: { users: { saveWorkplace(w: Workplace): Promise<void> } }) {
+  await t.users.saveWorkplace({
+    workplaceId: "w1",
+    userId: "U1",
+    name: "カフェ",
+    nameOnShiftTable: "U1",
+    groupId: G,
+  });
+}
+
 describe("交代（F-05・F-24）", () => {
   const shiftU1 = makeEvent({
     eventId: "s1",
@@ -367,6 +378,7 @@ describe("交代（F-05・F-24）", () => {
 
   it("「入れます」で引き受けた人に、依頼した人のシフトの時刻で登録し、依頼した人に外すか聞く（M-19）", async () => {
     const t = await setup({ "土曜代われる人いる？": request }, [shiftU1]);
+    await workplaceGroup(t);
     await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
     await handleGroupText(say("U2", "入れます！", "m2"), t.deps);
     const u2 = t.events.all().find((e) => e.userId === "U2");
@@ -380,6 +392,7 @@ describe("交代（F-05・F-24）", () => {
 
   it("依頼の後の5件を過ぎた「入れます」は使わない", async () => {
     const t = await setup({ "土曜代われる人いる？": request }, [shiftU1]);
+    await workplaceGroup(t);
     await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
     for (let i = 0; i < 5; i++) await handleGroupText(say("U1", "うーん", `x${i}`), t.deps);
     await handleGroupText(say("U2", "入れます", "m9"), t.deps);
@@ -394,6 +407,7 @@ describe("交代（F-05・F-24）", () => {
         { title: "シフト", kind: "shift", date: "2026-11-21", startTime: "17:00", endTime: "21:00" },
       ]),
     });
+    await workplaceGroup(t);
     await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
     await handleGroupText(say("U2", "いけます", "m2"), t.deps);
     expect(t.messenger.last()?.text).toContain("10分以内にここに転送してください");
@@ -424,6 +438,7 @@ describe("交代の転送に時刻がないとき（M-25b）", () => {
         { title: "シフト", kind: "shift", date: null, startTime: "18:00", endTime: "22:00" },
       ]),
     });
+    await workplaceGroup(t);
     await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
     await handleGroupText(say("U2", "いけます", "m2"), t.deps);
     const dm = (text: string, id: string) =>
@@ -444,6 +459,7 @@ describe("交代の転送に時刻がないとき（M-25b）", () => {
         { title: "シフト", kind: "shift", date: null, startTime: "18:00", endTime: "22:00" },
       ]),
     });
+    await workplaceGroup(t);
     await handleGroupText(say("U1", "土曜代われる人いる？", "m1"), t.deps);
     await handleGroupText(say("U2", "いけます", "m2"), t.deps);
     await handleDirectMessage(

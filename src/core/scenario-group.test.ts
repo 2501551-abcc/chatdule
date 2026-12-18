@@ -1,7 +1,7 @@
 // グループの機能を、仕様書どおりの流れで通して試すテスト（2026/12/16 テストの日「2：グループの機能」）。
 // AI は見本（読み取り結果をこちらで決める）。今日は 2026-11-18（水）09:00。土曜は 2026-11-21。
 import { describe, expect, it } from "vitest";
-import type { AiReadResult } from "../shared/index.js";
+import type { AiReadResult, Workplace } from "../shared/index.js";
 import { createTestDeps, readResult } from "../adapters/test-deps.js";
 import {
   handleGroupEdit,
@@ -53,6 +53,17 @@ async function setup(
     );
   const pushed = (u: string) => t.messenger.sent.filter((s) => s.to === u).map((s) => s.message.text);
   return { ...t, say, status, pushed, calls };
+}
+
+/** U1 がこのグループをバイト先のグループとして設定する（交代を見張るのはバイト先のグループだけ：#31-5） */
+async function workplaceGroup(t: { users: { saveWorkplace(w: Workplace): Promise<void> } }) {
+  await t.users.saveWorkplace({
+    workplaceId: "w1",
+    userId: "U1",
+    name: "カフェ",
+    nameOnShiftTable: "U1",
+    groupId: G,
+  });
 }
 
 const karaoke = readResult("planProposed", [{ title: "カラオケ", date: SAT, startTime: "18:00" }]);
@@ -234,11 +245,20 @@ describe("提案への同意（Issue #5・v1.17）", () => {
     expect(t.status()).toEqual({ U1: "confirmed", U2: "tentative", U3: "tentative", U4: "confirmed" });
   });
 
-  // 仕様があいまい：提案の発言が送信取消されても、待っている提案は消えない（今の動き）
-  it("（あいまい）提案の発言を送信取消した後の「おk」でも、今は登録される", async () => {
+  // #31-2 で決めた：提案の発言を送信取消したら、待っている提案も消す
+  it("提案の発言を送信取消した後の「おk」では登録しない", async () => {
     const t = await setup({ [P]: karaoke });
     await t.say({ userId: "U1", text: P, messageId: "p1" });
     await handleUnsend(t.deps, "p1");
+    expect(await t.temp.get(`proposal-watch#${G}`)).toBeFalsy();
+    await t.say({ userId: "U2", text: "おk", messageId: "a1" });
+    expect(t.events.all()).toHaveLength(0);
+  });
+
+  it("ほかの発言を送信取消しても、待っている提案は消えない", async () => {
+    const t = await setup({ [P]: karaoke });
+    await t.say({ userId: "U1", text: P, messageId: "p1" });
+    await handleUnsend(t.deps, "hi-U2");
     await t.say({ userId: "U2", text: "おk", messageId: "a1" });
     expect(t.events.all()).toHaveLength(3);
   });
@@ -286,12 +306,36 @@ describe("提案が出ている間の「時」を書かない時刻（Issue #7�
     expect(t.events.all()).toHaveLength(0);
     await t.say({ userId: "U3", text: "16でいこう", messageId: "a2" });
     expect(t.calls.at(-1)?.proposal).toHaveLength(2);
+    // #31-1：最初に提案した人（U1）と決めた人（U3）が確定。「15か16」と言った人（U2）は仮の予定
     expect(t.events.all().map((e) => [e.userId, e.startTime, e.status])).toEqual([
-      ["U1", "16:00", "tentative"],
+      ["U1", "16:00", "confirmed"],
       ["U2", "16:00", "tentative"],
       ["U3", "16:00", "confirmed"],
     ]);
     expect(await t.temp.get(`proposal-watch#${G}`)).toBeFalsy();
+  });
+
+  // #31-1：同じ日の言い直しのあと「おけ」で決まったら、最初に提案した人・言い直した人・同意した人が確定
+  it("土曜どう？→土曜15時は？（言い直し）→おけ で、3人とも確定", async () => {
+    const at15 = readResult("planProposed", [{ title: "遊ぶ", date: SAT, startTime: "15:00" }]);
+    const t = await setup({ ...reads, "土曜15時は？": at15 });
+    await t.say({ userId: "U1", text: "土曜どう？", messageId: "p1" });
+    await t.say({ userId: "U2", text: "土曜15時は？", messageId: "p2" });
+    await t.say({ userId: "U3", text: "おけ", messageId: "a1" });
+    expect(t.events.all().map((e) => [e.userId, e.startTime, e.status])).toEqual([
+      ["U1", "15:00", "confirmed"],
+      ["U2", "15:00", "confirmed"],
+      ["U3", "15:00", "confirmed"],
+    ]);
+  });
+
+  it("言い直した人以外なら、最初に提案した人の「おけ」でも決まる", async () => {
+    const at15 = readResult("planProposed", [{ title: "遊ぶ", date: SAT, startTime: "15:00" }]);
+    const t = await setup({ ...reads, "土曜15時は？": at15 });
+    await t.say({ userId: "U1", text: "土曜どう？", messageId: "p1" });
+    await t.say({ userId: "U2", text: "土曜15時は？", messageId: "p2" });
+    await t.say({ userId: "U1", text: "おけ", messageId: "a1" });
+    expect(t.status()).toEqual({ U1: "confirmed", U2: "confirmed", U3: "tentative" });
   });
 
   it("提案がないときの「16でいこう」「17でいい？」は AI に渡さない", async () => {
@@ -456,6 +500,7 @@ describe("交代（F-05・F-24）と提案の重なり", () => {
 
   it("「入れます」で引き受けた人にシフトを登録し、依頼した人に M-19。2人目は M-17 で確認", async () => {
     const t = await setup({ [R]: request }, [shiftU1]);
+    await workplaceGroup(t);
     await t.say({ userId: "U1", text: R, messageId: "r1" });
     await t.say({ userId: "U2", text: "入れます！", messageId: "a1" });
     await t.say({ userId: "U3", text: "私も入れる", messageId: "a2" });
@@ -477,6 +522,7 @@ describe("交代（F-05・F-24）と提案の重なり", () => {
 
   it("交代の依頼と提案が同時に出ていても、「入れます」は交代だけ、「おk」は提案だけに使う", async () => {
     const t = await setup({ [R]: request, [P]: karaoke }, [shiftU1]);
+    await workplaceGroup(t);
     await t.say({ userId: "U1", text: R, messageId: "r1" });
     await t.say({ userId: "U3", text: P, messageId: "p1" });
     await t.say({ userId: "U2", text: "入れます", messageId: "a1" });
@@ -487,14 +533,26 @@ describe("交代（F-05・F-24）と提案の重なり", () => {
     expect(t.events.all().filter((e) => e.kind === "shift")).toHaveLength(2);
   });
 
-  // 仕様があいまい：「OK、入れます」は、交代の引き受けと提案への同意の両方に使われる（今の動き）
-  it("（あいまい）交代と提案が出ているときの「OK、入れます」は、今は両方に使われる", async () => {
+  // #31-4 で決めた：交代の引き受けに使った発言は、提案への同意には使わない
+  it("交代と提案が出ているときの「OK、入れます」は、交代の引き受けだけに使う", async () => {
     const t = await setup({ [R]: request, [P]: karaoke }, [shiftU1]);
+    await workplaceGroup(t);
     await t.say({ userId: "U1", text: R, messageId: "r1" });
     await t.say({ userId: "U3", text: P, messageId: "p1" });
     await t.say({ userId: "U2", text: "OK、入れます", messageId: "a1" });
     expect(t.events.all().filter((e) => e.userId === "U2" && e.kind === "shift")).toHaveLength(1);
-    expect(t.events.all().filter((e) => e.title === "カラオケ")).toHaveLength(3);
+    expect(t.events.all().filter((e) => e.title === "カラオケ")).toHaveLength(0);
+  });
+
+  // #31-5 で決めた：交代を見張るのは、バイト先のグループとして設定したグループだけ
+  it("バイト先のグループでないグループの「代われる？」→「入れます」では登録しない（お知らせは出す）", async () => {
+    const shiftU2 = makeEvent({ eventId: "s2", userId: "U2", title: "塾", date: SAT, startTime: "11:00" });
+    const t = await setup({ [R]: request }, [shiftU1, shiftU2]);
+    await t.say({ userId: "U1", text: R, messageId: "r1" });
+    expect(t.pushed("U2").at(-1)).toContain("交代");
+    await t.say({ userId: "U2", text: "入れます！", messageId: "a1" });
+    expect(t.events.all().filter((e) => e.userId === "U2" && e.kind === "shift")).toHaveLength(0);
+    expect(t.pushed("U1").filter((x) => x?.includes("このシフトを外しますか？"))).toHaveLength(0);
   });
 });
 
